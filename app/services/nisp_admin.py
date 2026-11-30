@@ -89,6 +89,8 @@ class NispAdminService:
                     capacity=data.capacity,
                     price_cents=data.price_cents,
                     exam_location=data.exam_location,
+                    description=data.description,
+                    registration_notice=data.registration_notice,
                     status="published" if data.publish else "draft",
                     published_at=_now() if data.publish else None,
                 )
@@ -175,6 +177,11 @@ class NispAdminService:
                     if duplicate is not None:
                         raise ConflictException("同名 NISP 考试批次已存在")
                     plan.name = payload["name"]
+
+                # 展示内容不受草稿限制，发布后仍可维护；也不触发排期校验。
+                for field in ("description", "registration_notice"):
+                    if field in payload:
+                        setattr(plan, field, payload[field])
 
                 plan_fields = {
                     "apply_start", "apply_end", "exam_date", "exam_location", "capacity"
@@ -575,6 +582,10 @@ class NispAdminService:
             apply_end=plan.apply_end if plan else None,
             exam_date=plan.exam_date if plan else None,
             exam_location=plan.exam_location if plan else None,
+            description=getattr(plan, "description", None) if plan else None,
+            registration_notice=(
+                getattr(plan, "registration_notice", None) if plan else None
+            ),
             capacity=plan.capacity if plan else 0,
             occupied_count=occupied,
             training_org=batch.training_org,

@@ -402,11 +402,15 @@ async def test_nisp_full_batch_create_publish_and_edit_flow(context):
         capacity=30,
         price_cents=48000,
         training_org='测试培训机构',
+        description='本批次为官方统考，考点以准考证为准',
+        registration_notice='报名成功后不支持退款，请确认后再提交',
     ))
     assert draft.plan_status == 'draft'
     assert draft.level == '2'
     assert draft.level2_price_cents == 48000
     assert draft.level1_price_cents == 0
+    assert draft.description == '本批次为官方统考，考点以准考证为准'
+    assert draft.registration_notice == '报名成功后不支持退款，请确认后再提交'
 
     updated = await NispAdminService().update_batch(draft.id, NispExamBatchUpdate(
         name='NISP二级完整创建批次（更新）',
@@ -434,6 +438,17 @@ async def test_nisp_full_batch_create_publish_and_edit_flow(context):
 
     published = await NispAdminService().publish_batch(updated.id)
     assert published.plan_status == 'published'
+
+    edited = await NispAdminService().update_batch(
+        published.id,
+        NispExamBatchUpdate(
+            description='更新后的批次说明',
+            registration_notice=None,
+        ),
+    )
+    assert edited.plan_status == 'published'
+    assert edited.description == '更新后的批次说明'
+    assert edited.registration_notice is None
 
     items, total = await NispAdminService().list_batches(
         keyword='完整创建批次（更新）',

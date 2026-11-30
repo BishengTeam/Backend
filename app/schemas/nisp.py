@@ -71,7 +71,16 @@ class NispExamBatchFullCreate(BaseModel):
     resubmission_window_hours: int = Field(default=72, ge=1, le=720)
     max_resubmissions: int = Field(default=2, ge=0, le=10)
     consultation_group_qrcode_url: str | None = Field(None, max_length=512)
+    description: str | None = Field(None, max_length=5000)
+    registration_notice: str | None = Field(None, max_length=5000)
     publish: bool = False
+
+    @field_validator("description", "registration_notice", mode="before")
+    @classmethod
+    def _blank_text_to_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @field_validator("name")
     @classmethod
@@ -111,6 +120,15 @@ class NispExamBatchUpdate(BaseModel):
     resubmission_window_hours: int | None = Field(None, ge=1, le=720)
     max_resubmissions: int | None = Field(None, ge=0, le=10)
     consultation_group_qrcode_url: str | None = Field(None, max_length=512)
+    description: str | None = Field(None, max_length=5000)
+    registration_notice: str | None = Field(None, max_length=5000)
+
+    @field_validator("description", "registration_notice", mode="before")
+    @classmethod
+    def _blank_text_to_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @field_validator("name")
     @classmethod
@@ -133,6 +151,8 @@ class NispExamBatchResponse(BaseModel):
     apply_end: datetime | None
     exam_date: datetime | None
     exam_location: str | None
+    description: str | None = None
+    registration_notice: str | None = None
     capacity: int
     occupied_count: int
     training_org: str | None

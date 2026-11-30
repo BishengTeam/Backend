@@ -12,7 +12,13 @@ from app.domain.nisp.src.constants import NISP_MAX_MATERIAL_BYTES
 from app.domain.nisp.src.model.nisp import NISP_REGISTRATION_STATUSES
 from app.integrations.nisp_storage import NispObjectStorage
 from app.port.exceptions import BusinessException, ValidationException
-from app.schemas.nisp import NispExamBatchCreate, NispOrderCreate, NispResubmitRequest
+from app.schemas.nisp import (
+    NispExamBatchCreate,
+    NispExamBatchFullCreate,
+    NispExamBatchUpdate,
+    NispOrderCreate,
+    NispResubmitRequest,
+)
 from app.services.nisp_registration import NispRegistrationService
 
 
@@ -56,6 +62,34 @@ def test_legacy_batch_input_only_accepts_the_actual_upload_limit():
         with pytest.raises(ValidationError):
             NispExamBatchCreate(**data, max_material_bytes=limit)
     assert "final_approved" in NISP_REGISTRATION_STATUSES
+
+
+def test_nisp_batch_content_fields_trim_and_limit():
+    base = dict(
+        level="1",
+        name="x",
+        apply_start="2026-01-01T00:00:00Z",
+        apply_end="2026-01-02T00:00:00Z",
+        capacity=1,
+        price_cents=0,
+    )
+    created = NispExamBatchFullCreate(
+        **base,
+        description="  说明  ",
+        registration_notice="   ",
+    )
+    assert created.description == "说明"
+    assert created.registration_notice is None
+
+    updated = NispExamBatchUpdate(
+        description="   ",
+        registration_notice="注意事项",
+    )
+    assert updated.description is None
+    assert updated.registration_notice == "注意事项"
+
+    with pytest.raises(ValidationError):
+        NispExamBatchUpdate(description="x" * 5001)
 
 
 @pytest.mark.asyncio
