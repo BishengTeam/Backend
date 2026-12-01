@@ -16,6 +16,7 @@ from app.domain.exam.src.index import (
 )
 from app.port.exceptions import BusinessException, NotFoundException
 from app.models.cert_product import CertProduct
+from app.services.holiday_import import import_year_holidays
 from app.policy.vendor_scope import (
     manageable_vendors,
     require_vendor_permission,
@@ -110,6 +111,10 @@ class HolidayCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     holiday_date: date
     is_annual: bool = False
+
+
+class HolidayImportRequest(BaseModel):
+    year: int = Field(..., ge=1900, le=2100)
 
 
 # ============================================================
@@ -607,6 +612,19 @@ async def create_holiday(
     db.add(h)
     await db.commit()
     return success(data={"id": h.id}, message="假期已添加")
+
+
+@holiday_router.post("/import", response_model=APIResponse[dict], summary="导入法定节假日")
+async def import_holidays(
+    data: HolidayImportRequest,
+    _admin=Depends(holiday_guard),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await import_year_holidays(db, data.year)
+    return success(
+        data=result,
+        message=f"新增 {result['added']} 天，跳过 {result['skipped']} 天已存在",
+    )
 
 
 @holiday_router.delete("/{holiday_id}", response_model=APIResponse[dict], summary="删除假期")
