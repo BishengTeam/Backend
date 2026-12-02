@@ -206,7 +206,7 @@ async def test_cancel_batch_closes_pending_and_requests_paid_refund(monkeypatch)
     second = NS(id=2, status='approved', user_id=5)
     p = plan()
     db = session(monkeypatch, 'app.services.nisp_admin',
-                 scalars=[2, p, batch(), pending, first, paid, second, None],
+                 scalars=[2, p, batch(), pending, first, paid, second, None, None],
                  execute=[NS(all=lambda: [(1, 10), (2, 20)])])
     monkeypatch.setattr('app.services.nisp_admin.release_order_coupon', AsyncMock())
     service = NispAdminService()
@@ -214,7 +214,10 @@ async def test_cancel_batch_closes_pending_and_requests_paid_refund(monkeypatch)
     await service.cancel_batch(1)
     assert p.status == 'cancelled' and pending.status == 'closed'
     assert first.status == 'cancelled' and second.status == 'pending_refund_confirmation'
-    assert db.add.call_args.args[0].request_kind == 'batch_cancelled'
+    assert any(
+        getattr(call.args[0], 'request_kind', None) == 'batch_cancelled'
+        for call in db.add.call_args_list
+    )
 
 
 @pytest.mark.asyncio

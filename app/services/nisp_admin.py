@@ -5,7 +5,14 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_, select
 
 from app.adapter.database import get_db_ctx
-from app.domain.nisp.src import NispExamBatch, NispExportItem, NispExportJob, NispRegistration
+from app.domain.nisp.src import (
+    NispBatchAudit,
+    NispExamBatch,
+    NispExportItem,
+    NispExportJob,
+    NispRefundRequest,
+    NispRegistration,
+)
 from app.domain.nisp.src.constants import NISP_MAX_MATERIAL_BYTES
 from app.domain.plan.src.index import Plan
 from app.port.exceptions import BusinessException, ConflictException, NotFoundException
@@ -20,6 +27,9 @@ from app.schemas.nisp import (
     NispExamBatchFullCreate,
     NispExamBatchResponse,
     NispExamBatchUpdate,
+    NispBatchAuditItem,
+    NispBatchReschedule,
+    NispBatchReschedulePreview,
     NispRegistrationResponse,
     NispReviewBatchOption,
     NispReviewDecisionRequest,
@@ -39,10 +49,14 @@ def _utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
 class NispAdminService:
 
     async def create_full_batch(
-        self, data: NispExamBatchFullCreate
+        self, data: NispExamBatchFullCreate, *, admin_id: int | None = None
     ) -> NispExamBatchResponse:
         """Create Plan + level-specific NISP batch atomically."""
         async with get_db_ctx() as db:
@@ -116,9 +130,25 @@ class NispAdminService:
                     plan_id=plan.id,
                     qrcode_url=data.consultation_group_qrcode_url,
                 )
+                self._audit(
+                    db,
+                    batch=batch,
+                    plan=plan,
+                    action="nisp.batch.create",
+                    admin_id=admin_id,
+                    summary={
+                        "level": data.level,
+                        "name": data.name,
+                        "exam_date": _iso(plan.exam_date),
+                        "apply_end": _iso(plan.apply_end),
+                        "publish": data.publish,
+                    },
+                )
                 return await self._response(db, batch)
 
-    async def create_batch(self, data: NispExamBatchCreate) -> NispExamBatchResponse:
+    async def create_batch(
+        self, data: NispExamBatchCreate, *, admin_id: int | None = None
+    ) -> NispExamBatchResponse:
         async with get_db_ctx() as db:
             plan = await db.scalar(
                 select(Plan).where(Plan.id == data.plan_id).with_for_update()
@@ -137,6 +167,18 @@ class NispAdminService:
                 plan_id=batch.plan_id,
                 qrcode_url=data.consultation_group_qrcode_url,
             )
+            self._audit(
+                db,
+                batch=batch,
+                plan=plan,
+                action="nisp.batch.create",
+                admin_id=admin_id,
+                summary={
+                    "level": data.level,
+                    "name": plan.name,
+                    "plan_id": plan.id,
+                },
+            )
             await db.commit()
             return await self._response(db, batch)
 
@@ -148,11 +190,16 @@ class NispAdminService:
             return await self._response(db, batch)
 
     async def update_batch(
-        self, batch_id: int, data: NispExamBatchUpdate
+        self, batch_id: int, data: NispExamBatchUpdate, *, admin_id: int | None = None
     ) -> NispExamBatchResponse:
         async with get_db_ctx() as db:
             async with db.begin():
                 batch, plan = await self._lock_batch(db, batch_id)
+                before = {
+                    "exam_date": plan.exam_date,
+                    "apply_end": plan.apply_end,
+                    "exam_location": plan.exam_location,
+                }
                 await validate_nisp_batch_product(
                     db, plan=plan, level=batch.level, require_active=False
                 )
@@ -233,6 +280,30 @@ class NispAdminService:
                     batch.level2_price_cents = payload["level2_price_cents"]
                     if batch.level == "2":
                         plan.price_cents = payload["level2_price_cents"]
+                changes = {
+                    field: {
+                        "old": _iso(before[field]),
+                        "new": _iso(getattr(plan, field)),
+                    }
+                    for field in ("exam_date", "apply_end")
+                    if field in payload and before[field] != getattr(plan, field)
+                }
+                if "exam_location" in payload and before["exam_location"] != plan.exam_location:
+                    changes["exam_location"] = {
+                        "old": before["exam_location"],
+                        "new": plan.exam_location,
+                    }
+                self._audit(
+                    db,
+                    batch=batch,
+                    plan=plan,
+                    action="nisp.batch.update",
+                    admin_id=admin_id,
+                    summary={
+                        "changed_fields": sorted(payload),
+                        **changes,
+                    },
+                )
                 await db.flush()
                 await db.refresh(batch)
                 return await self._response(db, batch)
@@ -304,7 +375,9 @@ class NispAdminService:
             ).mappings().all()
             return [NispReviewBatchOption.model_validate(row) for row in rows], total
 
-    async def publish_batch(self, batch_id: int) -> NispExamBatchResponse:
+    async def publish_batch(
+        self, batch_id: int, *, admin_id: int | None = None
+    ) -> NispExamBatchResponse:
         async with get_db_ctx() as db:
             plan_id = await db.scalar(
                 select(NispExamBatch.plan_id).where(NispExamBatch.id == batch_id)
@@ -330,11 +403,24 @@ class NispAdminService:
             if plan.status == "draft":
                 plan.status = "published"
                 plan.published_at = _now()
+            self._audit(
+                db,
+                batch=batch,
+                plan=plan,
+                action="nisp.batch.publish",
+                admin_id=admin_id,
+                summary={
+                    "exam_date": _iso(plan.exam_date),
+                    "apply_end": _iso(plan.apply_end),
+                },
+            )
             await db.commit()
             await db.refresh(batch)
             return await self._response(db, batch)
 
-    async def close_registration(self, batch_id: int) -> NispExamBatchResponse:
+    async def close_registration(
+        self, batch_id: int, *, admin_id: int | None = None
+    ) -> NispExamBatchResponse:
         async with get_db_ctx() as db:
             plan_id = await db.scalar(
                 select(NispExamBatch.plan_id).where(NispExamBatch.id == batch_id)
@@ -357,11 +443,21 @@ class NispAdminService:
                 raise ConflictException("当前批次不能关闭报名")
             plan.status = "registration_closed"
             plan.registration_closed_at = _now()
+            self._audit(
+                db,
+                batch=batch,
+                plan=plan,
+                action="nisp.batch.close",
+                admin_id=admin_id,
+                summary={"closed_at": _iso(plan.registration_closed_at)},
+            )
             await db.commit()
             await db.refresh(batch)
             return await self._response(db, batch)
 
-    async def cancel_batch(self, batch_id: int) -> NispExamBatchResponse:
+    async def cancel_batch(
+        self, batch_id: int, *, admin_id: int | None = None
+    ) -> NispExamBatchResponse:
         async with get_db_ctx() as db:
             plan_id = await db.scalar(
                 select(NispExamBatch.plan_id).where(NispExamBatch.id == batch_id)
@@ -417,9 +513,183 @@ class NispAdminService:
                                          reason_code="batch_cancelled", reason_detail="考试批次已取消")
             plan.status = "cancelled"
             plan.cancelled_at = _now()
+            registration_ids = [registration_id for registration_id, _ in registrations]
+            refund_count = (
+                await db.scalar(
+                    select(func.count())
+                    .select_from(NispRefundRequest)
+                    .where(NispRefundRequest.registration_id.in_(registration_ids))
+                )
+                if registration_ids
+                else 0
+            ) or 0
+            self._audit(
+                db,
+                batch=batch,
+                plan=plan,
+                action="nisp.batch.cancel",
+                admin_id=admin_id,
+                summary={
+                    "affected_registrations": len(registrations),
+                    "refund_requests": int(refund_count),
+                },
+            )
             await db.commit()
             await db.refresh(batch)
             return await self._response(db, batch)
+
+    async def reschedule_preview(self, batch_id: int) -> NispBatchReschedulePreview:
+        async with get_db_ctx() as db:
+            batch = await db.get(NispExamBatch, batch_id)
+            if batch is None:
+                raise NotFoundException("NISP 考试批次")
+            plan = await db.get(Plan, batch.plan_id)
+            if plan is None:
+                raise NotFoundException("Plan")
+            active, paid = await self._registration_impact(db, batch.id)
+            return NispBatchReschedulePreview(
+                batch_id=batch.id,
+                plan_status=plan.status,
+                active_registrations=active,
+                paid_registrations=paid,
+                current_exam_date=plan.exam_date,
+                current_apply_end=plan.apply_end,
+                can_reschedule_without_reopen=plan.status == "published",
+            )
+
+    async def reschedule_batch(
+        self,
+        batch_id: int,
+        data: NispBatchReschedule,
+        *,
+        admin_id: int,
+    ) -> NispExamBatchResponse:
+        async with get_db_ctx() as db:
+            async with db.begin():
+                batch, plan = await self._lock_batch(db, batch_id)
+                now = _now()
+                if plan.status not in {"published", "registration_closed"}:
+                    raise ConflictException("仅已发布或已关闭报名的 NISP 批次可改期")
+                if not any(
+                    value is not None
+                    for value in (
+                        data.exam_date,
+                        data.apply_end,
+                        data.exam_location,
+                    )
+                ):
+                    raise BusinessException(
+                        "请至少修改一项：考试时间/报名截止/考试地点"
+                    )
+
+                new_end = (
+                    _utc(data.apply_end)
+                    if data.apply_end is not None
+                    else _utc(plan.apply_end)
+                )
+                new_exam = (
+                    _utc(data.exam_date)
+                    if data.exam_date is not None
+                    else _utc(plan.exam_date)
+                )
+                if (
+                    data.apply_end is not None
+                    and plan.status == "registration_closed"
+                    and not data.reopen_registration
+                ):
+                    raise BusinessException(
+                        "报名已关闭；如需调整报名截止，请勾选重新开放报名"
+                    )
+                if (
+                    data.apply_end is not None
+                    and new_end is not None
+                    and new_end <= now
+                ):
+                    raise BusinessException("新的报名截止时间必须晚于当前时间")
+                if new_exam is not None and new_end is not None and new_exam < new_end:
+                    raise BusinessException("考试时间不能早于报名截止时间")
+                if new_exam is not None and new_exam <= now:
+                    raise BusinessException("新的考试时间必须晚于当前时间")
+
+                active, paid = await self._registration_impact(db, batch.id)
+                if active and not data.confirm_enrolled:
+                    raise BusinessException(
+                        f"该批次已有 {active} 条有效报名，请确认影响后勾选二次确认再改期"
+                    )
+
+                before = {
+                    "exam_date": plan.exam_date,
+                    "apply_end": plan.apply_end,
+                    "exam_location": plan.exam_location,
+                    "status": plan.status,
+                }
+                if data.apply_end is not None:
+                    plan.apply_end = new_end
+                if data.exam_date is not None:
+                    plan.exam_date = new_exam
+                if data.exam_location is not None:
+                    plan.exam_location = data.exam_location.strip() or None
+                if data.reopen_registration and plan.status == "registration_closed":
+                    plan.status = "published"
+                    plan.registration_closed_at = None
+
+                self._validate_schedule(plan)
+                self._audit(
+                    db,
+                    batch=batch,
+                    plan=plan,
+                    action="nisp.batch.reschedule",
+                    admin_id=admin_id,
+                    reason=data.reason,
+                    summary={
+                        "before": {
+                            key: (
+                                value.isoformat()
+                                if hasattr(value, "isoformat")
+                                else value
+                            )
+                            for key, value in before.items()
+                        },
+                        "after": {
+                            "exam_date": _iso(plan.exam_date),
+                            "apply_end": _iso(plan.apply_end),
+                            "exam_location": plan.exam_location,
+                            "status": plan.status,
+                        },
+                        "active_registrations": active,
+                        "paid_registrations": paid,
+                        "reopened": plan.status != before["status"],
+                    },
+                )
+                await db.flush()
+                return await self._response(db, batch)
+
+    async def list_batch_audit(
+        self, batch_id: int, *, page: int = 1, page_size: int = 50
+    ) -> tuple[list[NispBatchAuditItem], int]:
+        async with get_db_ctx() as db:
+            if await db.get(NispExamBatch, batch_id) is None:
+                raise NotFoundException("NISP 考试批次")
+            stmt = select(NispBatchAudit).where(
+                NispBatchAudit.batch_id == batch_id
+            )
+            total = await db.scalar(
+                select(func.count()).select_from(stmt.subquery())
+            ) or 0
+            rows = (
+                await db.execute(
+                    stmt.order_by(
+                        NispBatchAudit.created_at.desc(),
+                        NispBatchAudit.id.desc(),
+                    )
+                    .offset((page - 1) * page_size)
+                    .limit(page_size)
+                )
+            ).scalars().all()
+            return (
+                [NispBatchAuditItem.model_validate(row) for row in rows],
+                int(total),
+            )
 
     async def list_registrations(
         self,
@@ -514,6 +784,51 @@ class NispAdminService:
         if plan is None:
             raise NotFoundException("Plan")
         return batch, plan
+
+    @staticmethod
+    def _audit(
+        db,
+        *,
+        batch: NispExamBatch,
+        plan: Plan,
+        action: str,
+        admin_id: int | None = None,
+        reason: str | None = None,
+        summary: dict | None = None,
+    ) -> None:
+        db.add(NispBatchAudit(
+            batch_id=batch.id,
+            plan_id=plan.id,
+            action=action,
+            actor_admin_id=admin_id,
+            reason=reason,
+            summary=summary or {},
+        ))
+
+    @staticmethod
+    async def _registration_impact(db, batch_id: int) -> tuple[int, int]:
+        active_condition = NispRegistration.status.not_in(
+            ("cancelled", "refunded_closed")
+        )
+        active = await db.scalar(
+            select(func.count())
+            .select_from(NispRegistration)
+            .where(
+                NispRegistration.batch_id == batch_id,
+                active_condition,
+            )
+        ) or 0
+        paid = await db.scalar(
+            select(func.count())
+            .select_from(NispRegistration)
+            .join(Order, Order.id == NispRegistration.order_id)
+            .where(
+                NispRegistration.batch_id == batch_id,
+                active_condition,
+                Order.status.in_(("paid", "completed")),
+            )
+        ) or 0
+        return int(active), int(paid)
 
     @staticmethod
     async def _sync_legacy_qrcode(db, *, plan_id: int, qrcode_url: str | None) -> None:

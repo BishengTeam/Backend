@@ -16,6 +16,7 @@ from app.schemas.nisp import (
     NispExamBatchCreate,
     NispExamBatchFullCreate,
     NispExamBatchUpdate,
+    NispBatchReschedule,
     NispOrderCreate,
     NispResubmitRequest,
 )
@@ -90,6 +91,13 @@ def test_nisp_batch_content_fields_trim_and_limit():
 
     with pytest.raises(ValidationError):
         NispExamBatchUpdate(description="x" * 5001)
+
+
+def test_nisp_reschedule_requires_reason_and_rejects_extra_fields():
+    with pytest.raises(ValidationError):
+        NispBatchReschedule(reason="   ")
+    with pytest.raises(ValidationError):
+        NispBatchReschedule(reason="官方改期", extra_field=True)
 
 
 @pytest.mark.asyncio

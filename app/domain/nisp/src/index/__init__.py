@@ -1,5 +1,6 @@
 from app.domain.nisp.src.model import (
     NispExamBatch,
+    NispBatchAudit,
     NispRegistration,
     NispMaterialFile,
     NispReview,
@@ -11,7 +12,7 @@ from app.domain.nisp.src.model import (
     NispFinalReview,
 )
 
-__all__ = ["NispExamBatch", "NispRegistration", "NispMaterialFile", "NispReview",
+__all__ = ["NispExamBatch", "NispBatchAudit", "NispRegistration", "NispMaterialFile", "NispReview",
     "NispRefundRequest",
     "NispExportJob", "NispRegistrationVersion", "NispCorrectionRequest",
     "NispExportItem", "NispFinalReview"]

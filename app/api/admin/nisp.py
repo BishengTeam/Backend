@@ -23,6 +23,9 @@ from app.schemas.nisp import (
     NispBatchFinalReviewRequest,
     NispBatchFinalReviewResponse,
     NispExamBatchFullCreate,
+    NispBatchAuditItem,
+    NispBatchReschedule,
+    NispBatchReschedulePreview,
 )
 from app.services.nisp_admin import NispAdminService
 from app.services.nisp_export import NispExportService
@@ -56,18 +59,18 @@ async def list_batches(
 @router.post("/batches/full", response_model=APIResponse[NispExamBatchResponse])
 async def create_full_batch(
     body: NispExamBatchFullCreate,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
     """Create a NISP Plan and level-specific batch in one transaction."""
-    return success(data=await _service.create_full_batch(body))
+    return success(data=await _service.create_full_batch(body, admin_id=admin.id))
 
 
 @router.post("/batches", response_model=APIResponse[NispExamBatchResponse])
 async def create_batch(
     body: NispExamBatchCreate,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
-    return success(data=await _service.create_batch(body))
+    return success(data=await _service.create_batch(body, admin_id=admin.id))
 
 
 @router.get("/batches/{batch_id}", response_model=APIResponse[NispExamBatchResponse])
@@ -82,33 +85,79 @@ async def get_batch(
 async def update_batch(
     batch_id: int,
     body: NispExamBatchUpdate,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
-    return success(data=await _service.update_batch(batch_id, body))
+    return success(data=await _service.update_batch(batch_id, body, admin_id=admin.id))
 
 
 @router.post("/batches/{batch_id}/publish", response_model=APIResponse[NispExamBatchResponse])
 async def publish_batch(
     batch_id: int,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
-    return success(data=await _service.publish_batch(batch_id))
+    return success(data=await _service.publish_batch(batch_id, admin_id=admin.id))
 
 
 @router.post("/batches/{batch_id}/close-registration", response_model=APIResponse[NispExamBatchResponse])
 async def close_registration(
     batch_id: int,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
-    return success(data=await _service.close_registration(batch_id))
+    return success(data=await _service.close_registration(batch_id, admin_id=admin.id))
 
 
 @router.post("/batches/{batch_id}/cancel", response_model=APIResponse[NispExamBatchResponse])
 async def cancel_batch(
     batch_id: int,
-    _admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_permission("cert:nisp")),
 ) -> APIResponse[NispExamBatchResponse]:
-    return success(data=await _service.cancel_batch(batch_id))
+    return success(data=await _service.cancel_batch(batch_id, admin_id=admin.id))
+
+
+@router.get(
+    "/batches/{batch_id}/reschedule-preview",
+    response_model=APIResponse[NispBatchReschedulePreview],
+)
+async def reschedule_preview(
+    batch_id: int,
+    _admin=Depends(require_permission("cert:nisp")),
+) -> APIResponse[NispBatchReschedulePreview]:
+    return success(data=await _service.reschedule_preview(batch_id))
+
+
+@router.put(
+    "/batches/{batch_id}/schedule",
+    response_model=APIResponse[NispExamBatchResponse],
+)
+async def reschedule_batch(
+    batch_id: int,
+    body: NispBatchReschedule,
+    admin=Depends(require_permission("cert:nisp")),
+) -> APIResponse[NispExamBatchResponse]:
+    return success(
+        data=await _service.reschedule_batch(batch_id, body, admin_id=admin.id),
+        message="NISP 批次改期已保存",
+    )
+
+
+@router.get(
+    "/batches/{batch_id}/audit",
+    response_model=APIResponse[PaginatedData[NispBatchAuditItem]],
+)
+async def list_batch_audit(
+    batch_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    _admin=Depends(require_permission("cert:nisp")),
+) -> APIResponse[PaginatedData[NispBatchAuditItem]]:
+    items, total = await _service.list_batch_audit(
+        batch_id, page=page, page_size=page_size
+    )
+    return success(
+        data=PaginatedData(
+            items=items, total=total, page=page, page_size=page_size
+        )
+    )
 
 
 @router.get("/review-batch-options", response_model=APIResponse[PaginatedData[NispReviewBatchOption]])

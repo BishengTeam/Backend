@@ -117,6 +117,45 @@ class NispExamBatch(Base, TimestampMixin):
     )
 
 
+class NispBatchAudit(Base):
+    """Append-only audit trail for NISP batch lifecycle changes."""
+
+    __tablename__ = "nisp_batch_audit"
+    __table_args__ = (
+        Index("ix_nisp_batch_audit_batch", "batch_id", "created_at"),
+        Index("ix_nisp_batch_audit_action", "action", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    batch_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("nisp_exam_batch.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    plan_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("plan.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    action: Mapped[str] = mapped_column(String(48), nullable=False)
+    actor_admin_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("admin_user.id", ondelete="SET NULL"),
+    )
+    reason: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+
+
 class NispRegistration(Base, TimestampMixin):
     """A user's NISP registration for a specific batch and level."""
 

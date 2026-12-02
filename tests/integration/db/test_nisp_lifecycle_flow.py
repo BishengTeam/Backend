@@ -23,6 +23,7 @@ from app.models.offline_payment import OfflinePaymentSettings
 from app.port.exceptions import BusinessException, ConflictException
 from app.schemas.nisp import (
     NispExamBatchFullCreate,
+    NispBatchReschedule,
     NispExamBatchUpdate,
     NispOrderCreate,
     NispReviewDecisionRequest,
@@ -462,6 +463,189 @@ async def test_nisp_full_batch_create_publish_and_edit_flow(context):
         await NispAdminService().update_batch(
             published.id, NispExamBatchUpdate(capacity=40)
         )
+
+
+async def test_nisp_reschedule_preview_confirmation_and_audit(context):
+    batch, admin_id = await seed(context, price=100)
+    now = datetime.now(timezone.utc)
+    service = NispAdminService()
+
+    initial = await service.reschedule_preview(batch.id)
+    assert initial.plan_status == 'published'
+    assert initial.active_registrations == 0
+    assert initial.paid_registrations == 0
+    assert initial.can_reschedule_without_reopen is True
+
+    first = await service.reschedule_batch(
+        batch.id,
+        NispBatchReschedule(
+            exam_date=now + timedelta(days=3),
+            exam_location='成都市新考点',
+            reason='官方调整考试安排',
+        ),
+        admin_id=admin_id,
+    )
+    assert first.exam_date is not None
+    assert first.exam_location == '成都市新考点'
+
+    async with context.factory() as db:
+        user = User(openid=uuid4().hex)
+        db.add(user)
+        await db.flush()
+        order = Order(
+            user_id=user.id,
+            plan_id=batch.plan_id,
+            product_type='NISP-1',
+            price=100,
+            payment_channel='bank_transfer',
+            offline_status='confirmed',
+            status='paid',
+            paid_at=now,
+        )
+        db.add(order)
+        await db.flush()
+        db.add(NispRegistration(
+            batch_id=batch.id,
+            plan_id=batch.plan_id,
+            user_id=user.id,
+            order_id=order.id,
+            registration_no=uuid4().hex,
+            level='1',
+            status='approved',
+            candidate_idcard=f'{user.id:018d}',
+            candidate_snapshot={'name': '改期考生'},
+        ))
+        await db.commit()
+
+    impact = await service.reschedule_preview(batch.id)
+    assert impact.active_registrations == 1
+    assert impact.paid_registrations == 1
+    with pytest.raises(BusinessException, match='有效报名'):
+        await service.reschedule_batch(
+            batch.id,
+            NispBatchReschedule(
+                exam_date=now + timedelta(days=4),
+                reason='未确认影响',
+            ),
+            admin_id=admin_id,
+        )
+    confirmed = await service.reschedule_batch(
+        batch.id,
+        NispBatchReschedule(
+            exam_date=now + timedelta(days=4),
+            confirm_enrolled=True,
+            reason='已通知考生后改期',
+        ),
+        admin_id=admin_id,
+    )
+    assert confirmed.exam_date is not None
+
+    with pytest.raises(BusinessException, match='必须晚于当前时间'):
+        await service.reschedule_batch(
+            batch.id,
+            NispBatchReschedule(
+                apply_end=now - timedelta(hours=1),
+                confirm_enrolled=True,
+                reason='错误时间',
+            ),
+            admin_id=admin_id,
+        )
+    with pytest.raises(BusinessException, match='不能早于报名截止'):
+        await service.reschedule_batch(
+            batch.id,
+            NispBatchReschedule(
+                apply_end=now + timedelta(days=10),
+                exam_date=now + timedelta(days=5),
+                confirm_enrolled=True,
+                reason='错误排序',
+            ),
+            admin_id=admin_id,
+        )
+
+    items, total = await service.list_batch_audit(batch.id)
+    assert total == 2
+    assert all(item.action == 'nisp.batch.reschedule' for item in items)
+    assert all(item.actor_admin_id == admin_id for item in items)
+    assert all('before' in item.summary and 'after' in item.summary for item in items)
+
+
+async def test_nisp_closed_registration_reschedule_requires_reopen(context):
+    batch, admin_id = await seed(context, price=100)
+    now = datetime.now(timezone.utc)
+    service = NispAdminService()
+    async with context.factory() as db:
+        plan = await db.get(Plan, batch.plan_id)
+        plan.status = 'registration_closed'
+        plan.registration_closed_at = now
+        plan.apply_end = now + timedelta(days=1)
+        await db.commit()
+
+    only_exam = await service.reschedule_batch(
+        batch.id,
+        NispBatchReschedule(
+            exam_date=now + timedelta(days=5),
+            reason='关闭后仅调整考试时间',
+        ),
+        admin_id=admin_id,
+    )
+    assert only_exam.plan_status == 'registration_closed'
+
+    with pytest.raises(BusinessException, match='重新开放报名'):
+        await service.reschedule_batch(
+            batch.id,
+            NispBatchReschedule(
+                apply_end=now + timedelta(days=3),
+                reason='未勾选重新开放',
+            ),
+            admin_id=admin_id,
+        )
+    reopened = await service.reschedule_batch(
+        batch.id,
+        NispBatchReschedule(
+            apply_end=now + timedelta(days=3),
+            reopen_registration=True,
+            reason='官方延长报名',
+        ),
+        admin_id=admin_id,
+    )
+    assert reopened.plan_status == 'published'
+    items, _ = await service.list_batch_audit(batch.id)
+    assert items[0].summary['reopened'] is True
+
+
+async def test_nisp_batch_lifecycle_audit_actions(context):
+    batch, admin_id = await seed(context)
+    now = datetime.now(timezone.utc)
+    service = NispAdminService()
+    draft = await service.create_full_batch(
+        NispExamBatchFullCreate(
+            level='1',
+            name='NISP 审计批次',
+            apply_start=now + timedelta(days=1),
+            apply_end=now + timedelta(days=10),
+            exam_date=now + timedelta(days=20),
+            capacity=10,
+            price_cents=100,
+        ),
+        admin_id=admin_id,
+    )
+    await service.update_batch(
+        draft.id,
+        NispExamBatchUpdate(description='批次说明'),
+        admin_id=admin_id,
+    )
+    await service.publish_batch(draft.id, admin_id=admin_id)
+    await service.close_registration(draft.id, admin_id=admin_id)
+    await service.cancel_batch(draft.id, admin_id=admin_id)
+    items, _ = await service.list_batch_audit(draft.id)
+    actions = {item.action for item in items}
+    assert {
+        'nisp.batch.create',
+        'nisp.batch.update',
+        'nisp.batch.publish',
+        'nisp.batch.close',
+        'nisp.batch.cancel',
+    } <= actions
 
 
 async def test_legacy_nisp_plan_still_lists_and_supports_order(context, monkeypatch):

@@ -4,7 +4,7 @@ from app.schemas.registration_payment import RegistrationPaymentSummary
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.consultation_group import ConsultationGroupUserResponse
 from app.domain.nisp.src.constants import NISP_MAX_MATERIAL_BYTES
@@ -170,6 +170,38 @@ class NispExamBatchResponse(BaseModel):
     registration_counts: dict[str, int] = {}
     created_at: datetime
     updated_at: datetime
+
+
+class NispBatchReschedule(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    exam_date: datetime | None = None
+    apply_end: datetime | None = None
+    exam_location: str | None = Field(None, max_length=256)
+    reopen_registration: bool = False
+    confirm_enrolled: bool = False
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class NispBatchReschedulePreview(BaseModel):
+    batch_id: int
+    plan_status: str
+    active_registrations: int
+    paid_registrations: int
+    current_exam_date: datetime | None
+    current_apply_end: datetime | None
+    can_reschedule_without_reopen: bool
+
+
+class NispBatchAuditItem(BaseModel):
+    id: int
+    action: str
+    actor_admin_id: int | None
+    reason: str | None
+    summary: dict
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class NispReviewBatchOption(BaseModel):
