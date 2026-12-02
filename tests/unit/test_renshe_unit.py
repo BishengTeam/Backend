@@ -1136,6 +1136,34 @@ async def test_cleanup_worker_skips_blocked_batch_and_claims_later_batch(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_cleanup_orphaned_run_is_failed_instead_of_retried_forever(monkeypatch):
+    """A run whose plan row is gone must leave the queue and not starve later runs."""
+
+    orphan = SimpleNamespace(
+        id=70, plan_id=10, status="scheduled", finished_at=None, last_error=None
+    )
+    later = SimpleNamespace(id=71, plan_id=11, status="scheduled")
+    now = datetime(2026, 8, 5, tzinfo=timezone.utc)
+    db = _FakeDb(
+        # first candidate: plan row missing -> orphan run loaded and failed;
+        # later candidate: normal claim path.
+        scalars=(None, orphan, SimpleNamespace(id=11), later, 0, 0),
+        rows=([(70, 10), (71, 11)],),
+    )
+    monkeypatch.setattr("app.services.renshe_cleanup.get_db_ctx", _db_context(db))
+    monkeypatch.setattr(RensheCleanupService, "_now", staticmethod(lambda: now))
+
+    claimed = await RensheCleanupService(storage=SimpleNamespace())._claim_due_run()
+
+    assert claimed == 71
+    assert orphan.status == "failed"
+    assert orphan.finished_at == now
+    assert orphan.last_error == "plan_missing"
+    assert later.status == "running"
+    assert db.commit_count == 2
+
+
+@pytest.mark.asyncio
 async def test_rejected_identity_review_releases_active_id_card_hash(monkeypatch):
     historical_hash = "a" * 64
     target = SimpleNamespace(

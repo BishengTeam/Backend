@@ -222,7 +222,23 @@ class RensheCleanupService:
                         select(Plan).where(Plan.id == plan_id).with_for_update()
                     )
                     if plan is None:
-                        raise NotFoundException("人社报名批次")
+                        # 批次已不存在（历史数据存在无 plan 外键的孤儿清理任务）。
+                        # 直接判失败移出队列；抛异常会让同一行每 5 秒重试一次、
+                        # 永远卡在队首，并让后面的批次全部得不到处理。
+                        orphan = await db.scalar(
+                            select(RensheCleanupRun)
+                            .where(
+                                RensheCleanupRun.id == run_id,
+                                RensheCleanupRun.status == "scheduled",
+                            )
+                            .with_for_update(skip_locked=True)
+                        )
+                        if orphan is not None:
+                            orphan.status = "failed"
+                            orphan.finished_at = now
+                            orphan.last_error = "plan_missing"
+                            await db.commit()
+                        continue
                     run = await db.scalar(
                         select(RensheCleanupRun)
                         .where(
