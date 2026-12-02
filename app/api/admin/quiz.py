@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -64,6 +65,7 @@ from app.schemas.admin_quiz_contract import (
     AdminQuizCourseBindingResponse,
     AdminQuizCourseBindingStatusUpdate,
     AdminQuizActivationCodeCreate,
+    AdminQuizActivationCodeBatchItem,
     AdminQuizActivationCodeGenerateResponse,
     AdminQuizActivationCodeItem,
     AdminQuizActivationCodeQuery,
@@ -271,6 +273,8 @@ async def list_activation_codes(
     library_id: int = Path(..., ge=1),
     code_schema: Literal["2", "3"] | None = Query(None),
     status: AdminQuizActivationDisplayStatus | None = Query(None),
+    note: str | None = Query(None, max_length=512, description="批次备注（精确匹配）"),
+    note_is_null: bool = Query(False, description="只看历史上没写备注的码"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
     _admin=Depends(require_permission("quiz:list")),
@@ -282,12 +286,33 @@ async def list_activation_codes(
         {
             "library_id": library_id,
             "status": status,
+            "note": note,
+            "note_is_null": note_is_null,
             "page": page,
             "page_size": page_size,
         },
     )
     schema_version = 3 if code_schema == "3" else 2
     return success(data=await QuizActivationCodeService().list_codes(query, schema_version=schema_version))
+
+
+@router.get(
+    "/libraries/{library_id}/activation-code-batches",
+    response_model=APIResponse[list[AdminQuizActivationCodeBatchItem]],
+    summary="题库激活码批次列表",
+    description="""
+按备注汇总该题库的激活码批次（同备注 = 同一批，跨多次生成合并；无备注单独成组）。
+
+**使用场景**: 后台「学生数据」按批次筛选学生、激活码抽屉按备注找码。
+
+**口径**: 批次只是备注字符串的分组，没有独立批次实体；`code_count` 含已兑换/可兑换/已作废。
+""",
+)
+async def list_activation_code_batches(
+    library_id: int = Path(..., ge=1),
+    _admin=Depends(require_permission("quiz:list")),
+) -> APIResponse[list[AdminQuizActivationCodeBatchItem]]:
+    return success(data=await QuizActivationCodeService().list_batches(library_id))
 
 
 @router.get(
@@ -300,11 +325,15 @@ async def export_activation_codes(
     library_id: int = Path(..., ge=1),
     code_schema: Literal["2", "3"] | None = Query(None),
     status: AdminQuizActivationDisplayStatus | None = Query(None),
+    note: str | None = Query(None, max_length=512, description="批次备注（精确匹配）"),
+    note_is_null: bool = Query(False, description="只看历史上没写备注的码"),
     _admin=Depends(require_permission("quiz:list")),
 ) -> Response:
     if status == "expired":
         raise ValidationException("已过期状态已取消，请刷新后台页面")
-    rows = await QuizActivationCodeService().export_rows(library_id, status)
+    rows = await QuizActivationCodeService().export_rows(
+        library_id, status, note=note, note_is_null=note_is_null
+    )
     headers = [*ACTIVATION_CODE_CSV_HEADERS, "激活后有效天数"]
     output = export_csv(headers, rows)
     return PlainTextResponse(
@@ -1353,6 +1382,7 @@ async def get_user_practice_stats(
 **查询参数**:
 - `library_id`: 题库 ID（必填）
 - `date_from` / `date_to`: 时间段（可选，必须同时提供；跨度最多 366 天）
+- `note`: 批次筛选（激活码备注，精确匹配）；`note_is_null=true` 选「无备注」批次
 - `page` / `page_size`: 分页
 
 **口径**:
@@ -1360,6 +1390,8 @@ async def get_user_practice_stats(
 - 考试：仅 `completed` / `timed_out` 且已出分（待人工阅卷的场次不计入）
 - 及格线：60 分（考试分已归一化为 100 分制，即总分的 60%）
 - 姓名：自填姓名优先，其次已审核通过的实名姓名
+- 选批次时改为「名册式」：以该批已兑换的码为准，一人一行（兑换后从未练习的学生也出现，
+  显示 0），并附带其激活码与兑换时间；未选批次时维持「有练习/考试记录的学生」口径
 
 **认证**: 需 `quiz:list` 权限
     """,
@@ -1368,6 +1400,8 @@ async def list_student_stats(
     library_id: int = Query(..., ge=1),
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
+    note: str | None = Query(None, max_length=512, description="批次备注（精确匹配）"),
+    note_is_null: bool = Query(False, description="只看无备注批次"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
     _admin=Depends(require_permission("quiz:list")),
@@ -1378,6 +1412,8 @@ async def list_student_stats(
             "library_id": library_id,
             "date_from": date_from,
             "date_to": date_to,
+            "note": note,
+            "note_is_null": note_is_null,
             "page": page,
             "page_size": page_size,
         },
@@ -1405,6 +1441,8 @@ async def export_student_stats(
     library_id: int = Query(..., ge=1),
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
+    note: str | None = Query(None, max_length=512, description="批次备注（精确匹配）"),
+    note_is_null: bool = Query(False, description="只看无备注批次"),
     _admin=Depends(require_permission("quiz:list")),
 ) -> Response:
     query = _validated_query(
@@ -1413,19 +1451,24 @@ async def export_student_stats(
             "library_id": library_id,
             "date_from": date_from,
             "date_to": date_to,
+            "note": note,
+            "note_is_null": note_is_null,
             "page": 1,
             "page_size": 100,
         },
     )
     content = await AdminQuizService().export_student_stats_csv(query)
+    # 选批次时把备注带进文件名（RFC 5987），ASCII 兜底名保证老浏览器也能存盘。
+    ascii_name = f"quiz_student_stats_{library_id}.csv"
+    disposition = f"attachment; filename={ascii_name}"
+    if note:
+        disposition += (
+            f"; filename*=UTF-8''quiz_student_stats_{library_id}_{quote(note, safe='')}.csv"
+        )
     return PlainTextResponse(
         content=content,
         media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": (
-                f"attachment; filename=quiz_student_stats_{library_id}.csv"
-            )
-        },
+        headers={"Content-Disposition": disposition},
     )
 
 

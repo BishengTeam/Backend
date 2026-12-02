@@ -173,6 +173,162 @@ async def test_export_ignores_unverified_realname(monkeypatch) -> None:
     assert rows[1][2] == "未填写"
 
 
+def test_batch_note_and_note_is_null_are_mutually_exclusive() -> None:
+    with pytest.raises(ValidationError):
+        AdminQuizStudentStatsQuery.model_validate(
+            {"library_id": 11, "note": "某批", "note_is_null": True}
+        )
+
+
+@pytest.mark.asyncio
+async def test_batch_filter_returns_roster_with_zero_activity_students(
+    monkeypatch,
+) -> None:
+    """选批次 = 名册式：该批已兑换的人全出现，一次没练的显示 0 并带激活码。"""
+
+    redeemed_at = datetime(2026, 11, 20, 9, 30, tzinfo=timezone.utc)
+    db = _SequenceDB(
+        [
+            # 1) 该批已兑换的码（用户 5 随机码、用户 9 自定义码）
+            _Result(
+                rows=[
+                    (5, "ABCD1234EFGH5678", False, redeemed_at),
+                    (9, "SCSA2026", True, redeemed_at),
+                ]
+            ),
+            # 2) 练习聚合：只有用户 5 有记录
+            _Result(rows=[(5, 12, 8, 8, 6, 3, redeemed_at)]),
+            # 3) 考试聚合：无
+            _Result(rows=[]),
+            # 4) 用户 → 5) 资料 → 6) 实名
+            _Result(
+                scalars=[
+                    SimpleNamespace(id=5, phone=None),
+                    SimpleNamespace(id=9, phone=None),
+                ]
+            ),
+            _Result(scalars=[]),
+            _Result(scalars=[]),
+        ]
+    )
+    _run_with(monkeypatch, db)
+
+    page = await AdminQuizService().list_student_stats(
+        _query(note="26 全国 AI 安全竞赛-成都工业职业技术学院")
+    )
+
+    assert page.total == 2
+    by_id = {item.user_id: item for item in page.items}
+    # 有练习的排前面，0 作答的沉底
+    assert [item.user_id for item in page.items] == [5, 9]
+    assert by_id[5].practice_total_attempts == 12
+    assert by_id[5].activation_code == "ABCD-1234-EFGH-5678"
+    assert by_id[5].redeemed_at == redeemed_at
+    assert by_id[9].practice_total_attempts == 0
+    assert by_id[9].practice_first_accuracy == Decimal("0.0")
+    assert by_id[9].activation_code == "SCSA2026"
+
+
+@pytest.mark.asyncio
+async def test_batch_filter_without_redeemed_codes_returns_empty_page(
+    monkeypatch,
+) -> None:
+    """批次里没有任何已兑换的码时直接返回空，不再扫练习/考试表。"""
+
+    db = _SequenceDB([_Result(rows=[])])
+    _run_with(monkeypatch, db)
+
+    page = await AdminQuizService().list_student_stats(_query(note="还没人兑换的批次"))
+
+    assert page.total == 0
+    assert page.items == []
+
+
+@pytest.mark.asyncio
+async def test_batch_csv_adds_activation_code_columns(monkeypatch) -> None:
+    redeemed_at = datetime(2026, 11, 20, 9, 30, tzinfo=timezone.utc)
+    db = _SequenceDB(
+        [
+            _Result(rows=[(9, "SCSA2026", True, redeemed_at)]),
+            _Result(rows=[]),
+            _Result(rows=[]),
+            _Result(scalars=[SimpleNamespace(id=9, phone=None)]),
+            _Result(scalars=[]),
+            _Result(scalars=[]),
+        ]
+    )
+    _run_with(monkeypatch, db)
+
+    content = await AdminQuizService().export_student_stats_csv(_query(note="某批"))
+    rows = list(reader(StringIO(content.lstrip("\ufeff"))))
+
+    assert rows[0][:7] == ["序号", "姓名", "姓名来源", "用户ID", "手机号", "激活码", "兑换时间"]
+    assert rows[1][3] == "9"
+    assert rows[1][5] == "SCSA2026"
+    assert rows[1][6].startswith("2026-11-20")
+    # 未选批次时 CSV 列形不变（老表头兼容）
+    unbatched = list(
+        reader(StringIO((await _unbatched_csv(monkeypatch)).lstrip("\ufeff")))
+    )
+    assert unbatched[0][:6] == ["序号", "姓名", "姓名来源", "用户ID", "手机号", "累计作答"]
+
+
+async def _unbatched_csv(monkeypatch) -> str:
+    db = _SequenceDB(
+        [
+            _Result(rows=[(1, 3, 3, 3, 2, 1, None)]),
+            _Result(rows=[]),
+            _Result(scalars=[SimpleNamespace(id=1, phone=None)]),
+            _Result(scalars=[]),
+            _Result(scalars=[]),
+        ]
+    )
+    _run_with(monkeypatch, db)
+    return await AdminQuizService().export_student_stats_csv(_query())
+
+
+class _BatchDB:
+    """激活码批次汇总用的最小假 DB：get(题库) + execute(分组聚合)。"""
+
+    def __init__(self, groups):
+        self._groups = groups
+        self.statements: list[object] = []
+
+    async def get(self, model, key):
+        return SimpleNamespace(id=key, access_mode="activation_code")
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        return _Result(rows=self._groups)
+
+
+@pytest.mark.asyncio
+async def test_list_batches_groups_codes_by_note(monkeypatch) -> None:
+    from app.services import quiz_activation as activation_module
+
+    created_a = datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
+    created_b = datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
+    db = _BatchDB(
+        [
+            ("26 全国 AI 安全竞赛-成都工业职业技术学院", 50, 43, 0, created_a),
+            (None, 6, 1, 2, created_b),
+        ]
+    )
+
+    @asynccontextmanager
+    async def _context():
+        yield db
+
+    monkeypatch.setattr(activation_module, "get_db_ctx", _context)
+
+    batches = await activation_module.QuizActivationCodeService().list_batches(11)
+
+    assert [(item.note, item.code_count, item.redeemed_count, item.revoked_count) for item in batches] == [
+        ("26 全国 AI 安全竞赛-成都工业职业技术学院", 50, 43, 0),
+        (None, 6, 1, 2),
+    ]
+
+
 @pytest.mark.asyncio
 async def test_paginated_endpoint_keeps_display_phone_masked(monkeypatch) -> None:
     db = _SequenceDB(

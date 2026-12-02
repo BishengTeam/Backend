@@ -36,6 +36,7 @@ from app.port.exceptions import (
 )
 from app.domain.community.src.index import (
     QuizAdminAuditLog,
+    QuizActivationCode,
     QuizCategory,
     QuizExam,
     QuizExamAnswer,
@@ -130,6 +131,7 @@ from app.schemas.admin_quiz_contract import (
     AdminQuizImportQuestion,
 )
 from app.port.config import settings
+from app.services.quiz_activation import format_display_code
 from app.utils.audit import redact_sensitive_text, sanitize_audit_value
 from app.utils.excel import export_csv
 
@@ -2220,12 +2222,16 @@ class AdminQuizService:
         rows.sort(key=lambda row: (-row[0].practice_total_attempts, row[0].user_id))
         zone = ZoneInfo(settings.APP_TIMEZONE)
         name_sources = {"declared": "自填", "realname": "实名", "none": "未填写"}
+        # 选批次（激活码备注）时补「激活码/兑换时间」两列：生产上姓名与手机号
+        # 多为空，码才是甲方核对名册的唯一标识。未选批次时保持原列形。
+        batch_filter = query.note is not None or query.note_is_null
         headers = [
             "序号",
             "姓名",
             "姓名来源",
             "用户ID",
             "手机号",
+            *(["激活码", "兑换时间"] if batch_filter else []),
             "累计作答",
             "首答次数",
             "首答正确",
@@ -2259,6 +2265,11 @@ class AdminQuizService:
                     name_sources[item.name_source],
                     item.user_id,
                     phone or "",
+                    *(
+                        [item.activation_code or "", _format_time(item.redeemed_at)]
+                        if batch_filter
+                        else []
+                    ),
                     item.practice_total_attempts,
                     item.practice_first_attempts,
                     item.practice_first_correct,
@@ -2354,13 +2365,31 @@ class AdminQuizService:
             .group_by(QuizExam.user_id)
         )
 
+        # 批次筛选（激活码备注）：口径从「有练习/考试记录的人」切换为「该批已兑换的
+        # 名册」——兑换后一次没练的学生也要出现（显示 0），否则甲方查不出「谁没练」。
+        batch_filter = query.note is not None or query.note_is_null
+
         async with get_db_ctx() as db:
+            roster: dict[int, tuple[str, datetime | None]] = {}
+            if batch_filter:
+                roster = await self._load_batch_roster(db, query)
+                if not roster:
+                    return []
+                practice_stmt = practice_stmt.where(
+                    QuizPracticeAttempt.user_id.in_(roster.keys())
+                )
+                exam_stmt = exam_stmt.where(
+                    QuizExam.user_id.in_(roster.keys())
+                )
             practice_rows = (await db.execute(practice_stmt)).all()
             exam_rows = (await db.execute(exam_stmt)).all()
-            user_ids = sorted(
-                {int(row[0]) for row in practice_rows}
-                | {int(row[0]) for row in exam_rows}
-            )
+            if batch_filter:
+                user_ids = sorted(roster)
+            else:
+                user_ids = sorted(
+                    {int(row[0]) for row in practice_rows}
+                    | {int(row[0]) for row in exam_rows}
+                )
             users: dict[int, User] = {}
             profiles: dict[int, UserProfile] = {}
             identities: dict[int, UserRealname] = {}
@@ -2446,6 +2475,7 @@ class AdminQuizService:
             phone = getattr(user, "phone", None) or (
                 profile.phone if profile else None
             )
+            batch_code, batch_redeemed_at = roster.get(user_id, (None, None))
             results.append(
                 (
                     AdminQuizStudentStatsItem(
@@ -2471,11 +2501,50 @@ class AdminQuizService:
                         exam_pass_count=pass_count,
                         exam_pass_rate=pass_rate,
                         exam_last_at=exam[6] if exam else None,
+                        activation_code=batch_code,
+                        redeemed_at=batch_redeemed_at,
                     ),
                     phone,
                 )
             )
         return results
+
+    async def _load_batch_roster(
+        self, db, query: AdminQuizStudentStatsQuery
+    ) -> dict[int, tuple[str, datetime | None]]:
+        """该批（激活码备注）已兑换的用户 →（展示用激活码, 兑换时间）。
+
+        以 ``redeemed_by`` 为准：兑换后权益过期/被撤销的人仍属于该批；
+        同一人在同批兑换了多个码时取最早兑换的一个，保证一人一行。
+        """
+
+        stmt = (
+            select(
+                QuizActivationCode.redeemed_by,
+                QuizActivationCode.code,
+                QuizActivationCode.is_custom,
+                QuizActivationCode.redeemed_at,
+            )
+            .where(
+                QuizActivationCode.library_id == int(query.library_id),
+                QuizActivationCode.status == "redeemed",
+                QuizActivationCode.redeemed_by.is_not(None),
+            )
+            .order_by(
+                QuizActivationCode.redeemed_at.asc(), QuizActivationCode.id.asc()
+            )
+        )
+        if query.note is not None:
+            stmt = stmt.where(QuizActivationCode.note == query.note)
+        else:
+            stmt = stmt.where(QuizActivationCode.note.is_(None))
+        roster: dict[int, tuple[str, datetime | None]] = {}
+        for user_id, code, is_custom, redeemed_at in (await db.execute(stmt)).all():
+            key = int(user_id)
+            if key in roster:
+                continue
+            roster[key] = (format_display_code(code, bool(is_custom)), redeemed_at)
+        return roster
 
     @staticmethod
     def _mask_phone(phone: str | None) -> str | None:

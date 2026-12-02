@@ -492,16 +492,21 @@ class AdminQuizStudentStatsQuery(QuizContractModel):
 
     library_id 必填：练习统计需按题库 join 题目过滤；不提供全库混算。
     date_from/date_to 必须同时提供或同时省略。
+    note/note_is_null 为可选批次筛选（激活码备注，精确匹配：「选批次＝该批已兑换名册」）。
     """
 
     library_id: int = Field(ge=1)
     date_from: date | None = None
     date_to: date | None = None
+    note: str | None = Field(default=None, max_length=512)
+    note_is_null: bool = False
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=2000)
 
     @model_validator(mode="after")
     def validate_range(self) -> "AdminQuizStudentStatsQuery":
+        if self.note is not None and self.note_is_null:
+            raise ValueError("note and note_is_null are mutually exclusive")
         if (self.date_from is None) != (self.date_to is None):
             raise ValueError("date_from and date_to must be provided together")
         if self.date_from is not None and self.date_to is not None:
@@ -536,6 +541,10 @@ class AdminQuizStudentStatsItem(QuizContractModel):
     exam_pass_count: int = Field(ge=0)
     exam_pass_rate: Decimal | None = Field(default=None, ge=0, le=100)
     exam_last_at: datetime | None = None
+    # 批次筛选（选备注时）才有值：该生在本批使用的是哪个码、何时兑换。
+    # 未选批次时为 None；姓名/手机号在生产上多为空，码是核对名册的唯一标识。
+    activation_code: str | None = None
+    redeemed_at: datetime | None = None
 
 
 class AdminQuizImageUploadCreate(QuizContractModel):
@@ -1123,8 +1132,18 @@ class AdminQuizActivationCodeCreate(QuizContractModel):
 class AdminQuizActivationCodeQuery(QuizContractModel):
     library_id: int = Field(ge=1)
     status: AdminQuizActivationDisplayStatus | None = None
+    # 批次（= 激活码备注，同一批生成共用一句备注）：精确匹配。
+    # note_is_null=True 表示筛选历史上没写备注的码；与 note 互斥。
+    note: str | None = Field(default=None, max_length=512)
+    note_is_null: bool = False
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=2000)
+
+    @model_validator(mode="after")
+    def validate_note_filter(self) -> "AdminQuizActivationCodeQuery":
+        if self.note is not None and self.note_is_null:
+            raise ValueError("note and note_is_null are mutually exclusive")
+        return self
 
 
 class AdminQuizActivationCodeItem(QuizContractModel):
@@ -1146,6 +1165,16 @@ class AdminQuizActivationCodeGenerateResponse(QuizContractModel):
     codes: list[str] = Field(min_length=1)
     expires_at: datetime | None = None
     validity_days: int | None = None
+
+
+class AdminQuizActivationCodeBatchItem(QuizContractModel):
+    """一个「批次」= 同库同一句激活码备注下的全部码（备注为空单独成组）。"""
+
+    note: str | None = None
+    code_count: int = Field(ge=0)
+    redeemed_count: int = Field(ge=0)
+    revoked_count: int = Field(ge=0)
+    last_created_at: datetime
 
 
 class AdminQuizOwnershipMoveRequest(AdminQuizBatchRequest):

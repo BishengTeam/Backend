@@ -29,6 +29,7 @@ from app.domain.user.src.index import User
 from app.port.config import settings
 from app.port.exceptions import BusinessException, NotFoundException, ValidationException
 from app.schemas.admin_quiz_contract import (
+    AdminQuizActivationCodeBatchItem,
     AdminQuizActivationCodeCreate,
     AdminQuizActivationCodeGenerateResponse,
     AdminQuizActivationCodeItem,
@@ -62,6 +63,16 @@ ACTIVATION_CODE_CSV_HEADERS = [
 ]
 
 
+def activation_note_conditions(note: str | None, note_is_null: bool) -> list:
+    """批次筛选条件：备注精确匹配；note_is_null 命中历史上没写备注的码。"""
+
+    if note is not None:
+        return [QuizActivationCode.note == note]
+    if note_is_null:
+        return [QuizActivationCode.note.is_(None)]
+    return []
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -82,10 +93,14 @@ def format_activation_code(normalized: str) -> str:
     )
 
 
-def display_code(row: QuizActivationCode) -> str:
+def format_display_code(code: str, is_custom: bool) -> str:
     """随机码按 4×4 加横线展示；自定义码原样展示。"""
 
-    return row.code if row.is_custom else format_activation_code(row.code)
+    return code if is_custom else format_activation_code(code)
+
+
+def display_code(row: QuizActivationCode) -> str:
+    return format_display_code(row.code, bool(row.is_custom))
 
 
 def _new_code() -> str:
@@ -280,6 +295,7 @@ class QuizActivationCodeService:
             conditions = [QuizActivationCode.library_id == int(query.library_id)]
             if query.status is not None:
                 conditions.append(QuizActivationCode.status == query.status)
+            conditions += activation_note_conditions(query.note, query.note_is_null)
             total = await db.scalar(
                 select(func.count()).select_from(QuizActivationCode).where(*conditions)
             )
@@ -304,10 +320,57 @@ class QuizActivationCodeService:
                 page_size=query.page_size,
             )
 
+    async def list_batches(
+        self, library_id: int
+    ) -> list[AdminQuizActivationCodeBatchItem]:
+        """按备注汇总该题库的激活码批次（同备注即同一批，跨多次生成合并）。
+
+        供后台「学生数据」的批次筛选与「激活码」抽屉的备注筛选共用；
+        无备注的码单独成组（note=None → 前端显示为「（无备注）」）。
+        """
+
+        async with get_db_ctx() as db:
+            library = await db.get(QuizLibrary, int(library_id))
+            if library is None:
+                raise NotFoundException("题库")
+            ensure_library_in_scope(current_quiz_library_scope(), library)
+            rows = (
+                await db.execute(
+                    select(
+                        QuizActivationCode.note,
+                        func.count(QuizActivationCode.id),
+                        func.count(QuizActivationCode.id).filter(
+                            QuizActivationCode.status == "redeemed"
+                        ),
+                        func.count(QuizActivationCode.id).filter(
+                            QuizActivationCode.status == "revoked"
+                        ),
+                        func.max(QuizActivationCode.created_at),
+                    )
+                    .where(QuizActivationCode.library_id == int(library_id))
+                    .group_by(QuizActivationCode.note)
+                    .order_by(func.max(QuizActivationCode.created_at).desc())
+                )
+            ).all()
+            return [
+                AdminQuizActivationCodeBatchItem(
+                    note=note,
+                    code_count=int(total or 0),
+                    redeemed_count=int(redeemed or 0),
+                    revoked_count=int(revoked or 0),
+                    last_created_at=last_created_at,
+                )
+                for note, total, redeemed, revoked, last_created_at in rows
+            ]
+
     async def export_rows(
-        self, library_id: int, status: AdminQuizActivationDisplayStatus | None
+        self,
+        library_id: int,
+        status: AdminQuizActivationDisplayStatus | None,
+        note: str | None = None,
+        note_is_null: bool = False,
     ) -> list[list[str]]:
-        """导出全部（或按状态筛选的）激活码，供线下发放。"""
+        """导出全部（或按状态/批次筛选的）激活码，供线下发放。"""
 
         async with get_db_ctx() as db:
             library = await db.get(QuizLibrary, int(library_id))
@@ -317,6 +380,7 @@ class QuizActivationCodeService:
             conditions = [QuizActivationCode.library_id == int(library_id)]
             if status is not None:
                 conditions.append(QuizActivationCode.status == status)
+            conditions += activation_note_conditions(note, note_is_null)
             rows = list(
                 (
                     await db.execute(
