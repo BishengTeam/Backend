@@ -3,8 +3,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import Response
 
-from app.middleware.auth import (get_current_user, require_permission,
-    require_reauthenticated_admin, require_reauthenticated_super_admin)
+from app.adapter.database import get_db
+from app.middleware.auth import (
+    get_current_user,
+    require_normal_admin,
+    require_permission,
+    require_reauthenticated_admin,
+    require_reauthenticated_super_admin,
+    require_super_admin,
+)
+from app.policy.review_scope import require_payment_review_for_order
 from app.schemas.common import success
 from app.schemas.offline_payment import ConfirmInput, DecisionInput, ExceptionRefundInput, RefundInput, SettingsInput, SubmissionInput
 from app.services.offline_payment import OfflinePaymentService
@@ -14,8 +22,22 @@ admin_router = APIRouter(prefix="/orders", tags=["管理后台-线下核账"])
 service = OfflinePaymentService()
 
 
+async def order_payment_admin(
+    order_id: int,
+    admin=Depends(require_normal_admin),
+    db=Depends(get_db),
+):
+    from app.domain.order.src.index import Order
+    from app.services.order_vendor import resolve_order_vendor
+
+    order = await db.get(Order, order_id)
+    vendor = await resolve_order_vendor(db, order)
+    require_payment_review_for_order(admin, vendor)
+    return admin
+
+
 @admin_router.get("/offline-payment-summary")
-async def summary(admin=Depends(require_permission("order:list"))):
+async def summary(admin=Depends(require_permission("order:manage"))):
     from sqlalchemy import func, select
     from app.adapter.database import get_db_ctx
     from app.domain.order.src.index import Order
@@ -72,7 +94,7 @@ async def exception(order_id: int, body: SubmissionInput, user=Depends(get_curre
 
 
 @admin_router.get("/offline-payment-settings")
-async def settings(admin=Depends(require_permission("offline:settings"))):
+async def settings(admin=Depends(require_super_admin)):
     return success(data=await service.get_settings())
 
 
@@ -82,51 +104,51 @@ async def save_settings(body: SettingsInput, admin=Depends(require_reauthenticat
 
 
 @admin_router.get("/{order_id}/offline-payment")
-async def admin_detail(order_id: int, admin=Depends(require_permission("offline:view"))):
+async def admin_detail(order_id: int, admin=Depends(order_payment_admin)):
     return success(data=await service.detail(order_id))
 
 
 @admin_router.get("/{order_id}/offline-payment/materials/{material_id}/content")
-async def admin_content(order_id: int, material_id: int, admin=Depends(require_permission("offline:view"))):
+async def admin_content(order_id: int, material_id: int, admin=Depends(order_payment_admin)):
     return content_response(await service.content(order_id, material_id))
 
 
 @admin_router.post("/{order_id}/offline-payment/materials")
-async def admin_upload(order_id: int, file: UploadFile = File(...), admin=Depends(require_permission("offline:refund"))):
+async def admin_upload(order_id: int, file: UploadFile = File(...), admin=Depends(order_payment_admin)):
     return success(data=await service.upload(order_id, file, admin_id=admin.id))
 
 
 @admin_router.post("/{order_id}/offline-payment/confirm")
-async def confirm(order_id: int, body: ConfirmInput, admin=Depends(require_permission("offline:confirm")),
+async def confirm(order_id: int, body: ConfirmInput, admin=Depends(order_payment_admin),
                   reauth=Depends(require_reauthenticated_admin)):
     return success(data=await service.decide(order_id, admin.id, body, "confirm"))
 
 
 @admin_router.post("/{order_id}/offline-payment/return")
-async def return_submission(order_id: int, body: DecisionInput, admin=Depends(require_permission("offline:return"))):
+async def return_submission(order_id: int, body: DecisionInput, admin=Depends(order_payment_admin)):
     return success(data=await service.decide(order_id, admin.id, body, "return"))
 
 
 @admin_router.post("/{order_id}/offline-payment/exception")
-async def mark_exception(order_id: int, body: DecisionInput, admin=Depends(require_permission("offline:confirm"))):
+async def mark_exception(order_id: int, body: DecisionInput, admin=Depends(order_payment_admin)):
     return success(data=await service.decide(order_id, admin.id, body, "exception"))
 
 
 @admin_router.post("/{order_id}/offline-payment/refund")
-async def record_refund(order_id: int, body: RefundInput, admin=Depends(require_permission("offline:refund")),
+async def record_refund(order_id: int, body: RefundInput, admin=Depends(order_payment_admin),
                         reauth=Depends(require_reauthenticated_admin)):
     return success(data=await service.refund(order_id, admin.id, body))
 
 
 @admin_router.post("/{order_id}/offline-payment/resolve")
 async def resolve_exception(order_id: int, body: ExceptionRefundInput,
-                            admin=Depends(require_permission("offline:refund")),
+                            admin=Depends(order_payment_admin),
                             reauth=Depends(require_reauthenticated_admin)):
     return success(data=await service.resolve_exception(order_id, admin.id, body))
 
 
 @admin_router.post("/{order_id}/offline-payment/refund-approval")
 async def approve_generic_refund(order_id: int, body: DecisionInput,
-                                 admin=Depends(require_permission("order:write")),
+                                 admin=Depends(order_payment_admin),
                                  reauth=Depends(require_reauthenticated_admin)):
     return success(data=await service.approve_generic_refund(order_id, admin.id, body))

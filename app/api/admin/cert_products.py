@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, File, Path, Query, UploadFile
 
-from app.middleware.auth import require_permission
+from app.middleware.auth import require_any_permission, require_permission
 from app.middleware.auth import require_super_admin
+from app.policy.permissions import INFO_REVIEW_GRANTS, admin_has_permission
+from app.policy.review_scope import info_vendors
 from app.schemas.admin_cert_product import (
     CertType,
     CertProductCreate,
@@ -12,7 +14,7 @@ from app.schemas.admin_cert_product import (
     CertProductUpdate,
 )
 from app.schemas.common import APIResponse, PaginatedData, success
-from app.port.exceptions import BusinessException
+from app.port.exceptions import BusinessException, ForbiddenException
 from app.services.admin_cert_product import AdminCertProductService
 
 router = APIRouter(prefix="/cert-products", tags=["管理后台-认证产品"])
@@ -120,9 +122,15 @@ async def list_products(
     keyword: str | None = Query(None, description="按编码/名称关键词模糊搜索"),
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(20, ge=1, le=2000, description="每页数量"),
-    _admin=Depends(require_permission("content:list")),
+    _admin=Depends(require_any_permission("content:list", *INFO_REVIEW_GRANTS)),
 ) -> APIResponse[PaginatedData[CertProductResponse]]:
     """分页查询认证产品列表，支持按类型筛选和关键词搜索"""
+    if not admin_has_permission(_admin, "content:list"):
+        # 信息审核员只为批次维护读取本厂商产品，不能跨厂商或全量浏览。
+        if type is None:
+            raise ForbiddenException("认证审核员查询产品列表时必须指定认证类型")
+        if type not in info_vendors(_admin):
+            raise ForbiddenException("缺少该认证产品的查看权限")
     result = await AdminCertProductService().list_products(type, keyword, page, page_size)
     return success(data=result)
 

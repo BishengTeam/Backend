@@ -135,8 +135,13 @@ def test_public_activity_list_keeps_ended_items_for_frontend_grouping() -> None:
 
 def test_cert_products_keep_content_permissions() -> None:
     routes = _parse_routes("app/api/admin/cert_products.py")
+    # 认证产品列表允许信息审核员按厂商只读（路由内二次校验 type）；
+    # 其余产品维护端点仍必须保持 content:*。
+    scoped_read = {("GET", "/cert-products")}
     assert routes and all(
-        r.permission and r.permission.startswith("content:") for r in routes
+        (r.method, r.path) in scoped_read
+        or (r.permission and r.permission.startswith("content:"))
+        for r in routes
     )
 
 

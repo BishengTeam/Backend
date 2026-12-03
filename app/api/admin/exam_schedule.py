@@ -26,10 +26,10 @@ router = APIRouter(prefix="/h3c/exam-schedules", tags=["管理后台-H3C考场�
 
 # H3C 与深信服共用考场管理，任一厂商权限即可维护。
 schedule_guard = require_any_permission(
-    "cert:h3c", "cert:nisp", "cert:renshe", "cert:sangfor"
+    "h3c:info_review", "nisp:info_review", "renshe:info_review", "sangfor:info_review"
 )
 holiday_guard = require_any_permission(
-    "cert:h3c", "cert:nisp", "cert:renshe", "cert:sangfor",
+    "h3c:info_review", "nisp:info_review", "renshe:info_review", "sangfor:info_review",
     "user:write", "content:write", "h3c:batch_manage", "nisp:batch_manage",
 )
 

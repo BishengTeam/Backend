@@ -3,10 +3,10 @@ from app.port.exceptions import ForbiddenException
 from app.policy.permissions import admin_has_permission
 
 VENDOR_MANAGE_PERMISSIONS: dict[str, str] = {
-    "h3c": "cert:h3c",
-    "nisp": "cert:nisp",
-    "renshe": "cert:renshe",
-    "sangfor": "cert:sangfor",
+    "h3c": "h3c:info_review",
+    "nisp": "nisp:info_review",
+    "renshe": "renshe:info_review",
+    "sangfor": "sangfor:info_review",
 }
 
 

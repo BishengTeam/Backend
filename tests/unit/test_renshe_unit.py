@@ -398,8 +398,26 @@ def test_user_and_admin_renshe_routes_are_registered_without_enterprise_routes()
 
 
 def test_super_admin_guards_refund_decision_review_correction_and_batch_finalize():
+    refund_calls = [
+        dependency.call
+        for dependency in _route(
+            "POST", "/admin/cert-products/renshe/refunds/{refund_id}/decision"
+        ).dependant.dependencies
+    ]
+    assert "require_reauthenticated_admin" in {
+        getattr(call, "__name__", "") for call in refund_calls
+    }
+    assert any(
+        "renshe:payment_review"
+        in str(
+            [
+                cell.cell_contents
+                for cell in (getattr(call, "__closure__", None) or ())
+            ]
+        )
+        for call in refund_calls
+    )
     for method, path in (
-        ("POST", "/admin/cert-products/renshe/refunds/{refund_id}/decision"),
         ("POST", "/admin/cert-products/renshe/reviews/{review_id}/corrections"),
         ("PUT", "/admin/certifications/{code}/plans/{plan_id}/finalize"),
     ):

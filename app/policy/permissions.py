@@ -14,12 +14,15 @@
 from __future__ import annotations
 
 
-VENDOR_PERMISSIONS: tuple[str, ...] = (
-    "cert:h3c",
-    "cert:nisp",
-    "cert:renshe",
-    "cert:sangfor",
+VENDORS: tuple[str, ...] = ("h3c", "nisp", "renshe", "sangfor")
+INFO_REVIEW_GRANTS: tuple[str, ...] = tuple(
+    f"{vendor}:info_review" for vendor in VENDORS
 )
+PAYMENT_REVIEW_GRANTS: tuple[str, ...] = tuple(
+    f"{vendor}:payment_review" for vendor in VENDORS
+)
+# 兼容旧导入名：认证管理员预设现在只挂信息审核。
+VENDOR_PERMISSIONS: tuple[str, ...] = INFO_REVIEW_GRANTS
 
 # 题库两组授权共用同一批细粒度权限；区别只在数据范围（见 policy/quiz_scope.py）。
 QUIZ_FINE_PERMISSIONS: tuple[str, ...] = (
@@ -64,30 +67,67 @@ PERMISSION_GRANTS: dict[str, tuple[str, ...]] = {
         "course:publish",
     ),
     "classroom:manage": ("classroom:manage",),
-    "cert:h3c": (
+    # 信息审核：包含本 grant 与既有内部鉴权点的别名，便于存量路由平滑过渡。
+    "h3c:info_review": (
+        "h3c:info_review",
+        "cert:h3c",
         "h3c:batch_manage",
         "h3c:review",
         "h3c:export",
-        "h3c:refund",
         "h3c:order_close",
         "h3c:final_review",
     ),
-    "cert:nisp": (
+    "nisp:info_review": (
+        "nisp:info_review",
+        "cert:nisp",
         "nisp:batch_manage",
         "nisp:review",
         "nisp:export",
-        "nisp:refund",
         "nisp:final_review",
     ),
-    "renshe:review": ("renshe:review",),
-    "renshe:export": ("renshe:export",),
-    "cert:renshe": (
+    "renshe:info_review": (
+        "renshe:info_review",
+        "cert:renshe",
         "renshe:review",
         "renshe:export",
     ),
-    "cert:sangfor": (
+    "sangfor:info_review": (
+        "sangfor:info_review",
+        "cert:sangfor",
         "sangfor:review",
         "sangfor:export",
+    ),
+    # 流水/退款审核：只包含资金侧权限，绝不包含 info/cert 别名。
+    "h3c:payment_review": (
+        "h3c:payment_review",
+        "h3c:refund",
+        "offline:view",
+        "offline:confirm",
+        "offline:return",
+        "offline:refund",
+    ),
+    "nisp:payment_review": (
+        "nisp:payment_review",
+        "nisp:refund",
+        "offline:view",
+        "offline:confirm",
+        "offline:return",
+        "offline:refund",
+    ),
+    "renshe:payment_review": (
+        "renshe:payment_review",
+        "offline:view",
+        "offline:confirm",
+        "offline:return",
+        "offline:refund",
+    ),
+    "sangfor:payment_review": (
+        "sangfor:payment_review",
+        "sangfor:refund",
+        "offline:view",
+        "offline:confirm",
+        "offline:return",
+        "offline:refund",
     ),
     "competition:manage": (
         "competition:list",
@@ -101,32 +141,55 @@ PERMISSION_GRANTS: dict[str, tuple[str, ...]] = {
         "job:list",
         "job:write",
     ),
-    "offline:manage": (
-        "offline:view",
-        "offline:confirm",
-        "offline:refund",
-        "offline:return",
-        "offline:settings",
-    ),
     "points:manage": ("points:manage",),
     # 内部只读 grant：不进入后台勾选目录，仅供「运营管理员」等预设使用。
     "course:view": ("course:read",),
     "quiz:view": ("quiz:list",),
+    "order:view": ("order:list",),
 }
 
 # 仅供角色预设使用的内部授权，不在勾选目录中展示。
-INTERNAL_GRANTS: frozenset[str] = frozenset({"course:view", "quiz:view"})
+INTERNAL_GRANTS: frozenset[str] = frozenset(
+    {"course:view", "quiz:view", "order:view"}
+)
 
-# 历史细粒度权限 → 大类。用于存量按人覆盖归一化（过渡期兼容）。
-# 多个大类共用同一批细粒度 key 时，保留最先声明的（quiz:manage 先于 quiz:course），
-# 避免存量 quiz_admin 被归到课程题库。
-LEGACY_PERMISSION_GRANTS: dict[str, str] = {}
+# 历史认证权限 → 新 grant。映射为空元组表示上线后主动降权/删除。
+LEGACY_PERMISSION_MAP: dict[str, tuple[str, ...]] = {
+    **{f"cert:{vendor}": (f"{vendor}:info_review",) for vendor in VENDORS},
+    **{
+        f"{vendor}:{suffix}": (f"{vendor}:info_review",)
+        for vendor in ("h3c", "nisp")
+        for suffix in ("review", "export", "batch_manage", "final_review")
+    },
+    "h3c:order_close": ("h3c:info_review",),
+    **{
+        f"{vendor}:{suffix}": (f"{vendor}:info_review",)
+        for vendor in ("renshe", "sangfor")
+        for suffix in ("review", "export")
+    },
+    **{f"{vendor}:refund": () for vendor in VENDORS},
+    **{
+        "offline:manage": (),
+        "offline:view": (),
+        "offline:confirm": (),
+        "offline:return": (),
+        "offline:refund": (),
+        "offline:settings": (),
+    },
+}
+
+# 通用模块的存量细粒度键仍归一到大类；认证/支付键使用上面的显式映射。
 for _grant, _permissions in PERMISSION_GRANTS.items():
     for _permission in _permissions:
-        # 细粒度权限一旦同时是独立一级 grant，就不能再归一到其他大类；
-        # 否则“只审核不导出”的按人授权会被折叠回完整 cert:renshe。
         if _permission != _grant and _permission not in PERMISSION_GRANTS:
-            LEGACY_PERMISSION_GRANTS.setdefault(_permission, _grant)
+            LEGACY_PERMISSION_MAP.setdefault(_permission, (_grant,))
+
+# 兼容旧导入名：个别调用方只需要一个代表 grant。
+LEGACY_PERMISSION_GRANTS: dict[str, str] = {
+    key: values[0]
+    for key, values in LEGACY_PERMISSION_MAP.items()
+    if values
+}
 
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
@@ -135,7 +198,8 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
     "cert_admin": [
         "content:manage",
         "user:manage",
-        "order:manage",
+        # 认证管理员只读订单（批次订单/审核记录），不授予 order:write。
+        "order:view",
         *VENDOR_PERMISSIONS,
     ],
     "course_admin": ["course:manage", "quiz:course"],
@@ -202,12 +266,14 @@ PERMISSION_CATALOG: list[dict[str, object]] = [
         "key": "cert_review",
         "label": "认证审核",
         "permissions": [
-            ("cert:h3c", "H3C 认证审核"),
-            ("cert:nisp", "NISP 认证审核"),
-            ("cert:renshe", "职业技能等级认证审核"),
-            ("renshe:review", "职业技能等级认证-仅审核"),
-            ("renshe:export", "职业技能等级认证-仅导出"),
-            ("cert:sangfor", "深信服认证审核"),
+            ("h3c:info_review", "H3C 认证 · 信息审核"),
+            ("h3c:payment_review", "H3C 认证 · 流水审核"),
+            ("nisp:info_review", "NISP 认证 · 信息审核"),
+            ("nisp:payment_review", "NISP 认证 · 流水审核"),
+            ("renshe:info_review", "职业技能等级认证 · 信息审核"),
+            ("renshe:payment_review", "职业技能等级认证 · 流水审核"),
+            ("sangfor:info_review", "深信服认证 · 信息审核"),
+            ("sangfor:payment_review", "深信服认证 · 流水审核"),
         ],
     },
     {
@@ -225,13 +291,6 @@ PERMISSION_CATALOG: list[dict[str, object]] = [
         ],
     },
     {
-        "key": "offline_payment",
-        "label": "线下支付",
-        "permissions": [
-            ("offline:manage", "线下支付管理"),
-        ],
-    },
-    {
         "key": "points_mall",
         "label": "积分商城",
         "permissions": [
@@ -241,8 +300,15 @@ PERMISSION_CATALOG: list[dict[str, object]] = [
 ]
 
 GRANT_PERMISSIONS: frozenset[str] = frozenset(PERMISSION_GRANTS)
-LEGACY_PERMISSIONS: frozenset[str] = frozenset(LEGACY_PERMISSION_GRANTS)
-ALL_PERMISSIONS: frozenset[str] = GRANT_PERMISSIONS | LEGACY_PERMISSIONS
+LEGACY_PERMISSIONS: frozenset[str] = frozenset(LEGACY_PERMISSION_MAP)
+EXPANDED_PERMISSIONS: frozenset[str] = frozenset(
+    permission
+    for permissions in PERMISSION_GRANTS.values()
+    for permission in permissions
+)
+ALL_PERMISSIONS: frozenset[str] = (
+    GRANT_PERMISSIONS | LEGACY_PERMISSIONS | EXPANDED_PERMISSIONS
+)
 
 
 def normalize_grants(values: list[str] | tuple[str, ...]) -> list[str]:
@@ -254,10 +320,14 @@ def normalize_grants(values: list[str] | tuple[str, ...]) -> list[str]:
             if "*" not in normalized:
                 normalized.append("*")
             continue
-        grant = value if value in PERMISSION_GRANTS else LEGACY_PERMISSION_GRANTS.get(value)
-        if grant is None or grant in normalized:
-            continue
-        normalized.append(grant)
+        grants = (
+            (value,)
+            if value in PERMISSION_GRANTS
+            else LEGACY_PERMISSION_MAP.get(value, ())
+        )
+        for grant in grants:
+            if grant not in normalized:
+                normalized.append(grant)
     return normalized
 
 

@@ -128,10 +128,15 @@ def test_resolver_prefers_override_then_falls_back_to_preset() -> None:
 
 def test_legacy_fine_grained_overrides_normalize_to_grants() -> None:
     admin = _admin(permissions=["h3c:review", "renshe:export", "points:manage", "h3c:export"])
-    assert resolve_granted_permissions(admin) == ["cert:h3c", "renshe:export", "points:manage"]
+    assert resolve_granted_permissions(admin) == [
+        "h3c:info_review",
+        "renshe:info_review",
+        "points:manage",
+    ]
     expanded = resolve_admin_permissions(admin)
     assert {"h3c:review", "h3c:final_review", "renshe:export", "points:manage"} <= set(expanded)
-    assert "renshe:review" not in expanded
+    assert "h3c:payment_review" not in expanded
+    assert "renshe:payment_review" not in expanded
 
 
 def test_catalog_is_coarse_and_expansion_targets_are_valid() -> None:
@@ -140,18 +145,28 @@ def test_catalog_is_coarse_and_expansion_targets_are_valid() -> None:
         for group in PERMISSION_CATALOG
         for permission, _label in group["permissions"]  # type: ignore[misc]
     ]
-    assert len(catalog_keys) == 19
-    assert catalog_keys.count("cert:h3c") == 1
-    assert {"cert:h3c", "cert:nisp", "cert:renshe", "cert:sangfor"} <= set(catalog_keys)
-    assert {"renshe:review", "renshe:export"} <= set(catalog_keys)
+    assert len(catalog_keys) == 20
+    assert {
+        "h3c:info_review",
+        "h3c:payment_review",
+        "nisp:info_review",
+        "nisp:payment_review",
+        "renshe:info_review",
+        "renshe:payment_review",
+        "sangfor:info_review",
+        "sangfor:payment_review",
+    } <= set(catalog_keys)
     assert {"course:manage", "classroom:manage"} <= set(catalog_keys)
     assert {"user:manage", "order:manage"} <= set(catalog_keys)
     # 题库拆成独立题库 / 课程题库两项
     assert {"quiz:manage", "quiz:course"} <= set(catalog_keys)
-    # 仅人社审核/导出可独立授予；其余厂商仍只暴露大类。
+    # 认证审核只暴露信息/流水两类 grant，不再暴露 cert:* 或历史细粒度键。
     assert not any(
-        key.startswith(("h3c:", "nisp:", "sangfor:", "course:read", "course:write", "course:publish"))
-        or (key.startswith("renshe:") and key not in {"renshe:review", "renshe:export"})
+        key.startswith(("cert:", "offline:", "course:read", "course:write", "course:publish"))
+        or (
+            key.startswith(("h3c:", "nisp:", "sangfor:", "renshe:"))
+            and not key.endswith((":info_review", ":payment_review"))
+        )
         for key in catalog_keys
     )
     for grant, permissions in PERMISSION_GRANTS.items():
@@ -167,7 +182,7 @@ def test_catalog_is_coarse_and_expansion_targets_are_valid() -> None:
 def test_internal_readonly_grants_are_preset_only() -> None:
     from app.policy.permissions import INTERNAL_GRANTS, ROLE_PERMISSIONS
 
-    assert INTERNAL_GRANTS == {"course:view", "quiz:view"}
+    assert INTERNAL_GRANTS == {"course:view", "quiz:view", "order:view"}
     operations = _admin(role="operations_admin", permissions=None)
     granted = resolve_granted_permissions(operations)
     assert granted == ROLE_PERMISSIONS["operations_admin"]
@@ -178,22 +193,34 @@ def test_internal_readonly_grants_are_preset_only() -> None:
     assert not {"course:write", "course:publish", "quiz:write", "quiz:import"} & effective
 
 
-@pytest.mark.asyncio
-async def test_renshe_review_and_export_are_independent_grants() -> None:
-    reviewer = _admin(permissions=["renshe:review"])
-    assert await require_permission("renshe:review")(admin=reviewer) is reviewer
-    with pytest.raises(ForbiddenException):
-        await require_permission("renshe:export")(admin=reviewer)
+def test_cert_admin_keeps_readonly_orders_without_write() -> None:
+    from app.policy.permissions import ROLE_PERMISSIONS
 
-    exporter = _admin(permissions=["renshe:export"])
-    assert await require_permission("renshe:export")(admin=exporter) is exporter
+    admin = _admin(role="cert_admin", permissions=None)
+    effective = set(resolve_admin_permissions(admin))
+    assert "order:list" in effective
+    assert "order:write" not in effective
+    # 认证管理员预设不再持有可写订单大类。
+    assert "order:manage" not in ROLE_PERMISSIONS["cert_admin"]
+
+
+@pytest.mark.asyncio
+async def test_info_and_payment_review_grants_are_independent() -> None:
+    reviewer = _admin(permissions=["renshe:info_review"])
+    assert await require_permission("renshe:info_review")(admin=reviewer) is reviewer
     with pytest.raises(ForbiddenException):
-        await require_permission("renshe:review")(admin=exporter)
+        await require_permission("renshe:payment_review")(admin=reviewer)
+
+    payment = _admin(permissions=["renshe:payment_review"])
+    assert await require_permission("renshe:payment_review")(admin=payment) is payment
+    with pytest.raises(ForbiddenException):
+        await require_permission("renshe:info_review")(admin=payment)
 
     from app.api.admin.renshe import SHARED_READ
 
     assert await SHARED_READ(admin=reviewer) is reviewer
-    assert await SHARED_READ(admin=exporter) is exporter
+    with pytest.raises(ForbiddenException):
+        await SHARED_READ(admin=payment)
 
 
 @pytest.mark.asyncio
@@ -202,8 +229,9 @@ async def test_holiday_guard_accepts_user_write_without_vendor_grant() -> None:
 
     admin = _admin(permissions=["user:write"])
     assert await holiday_guard(admin=admin) is admin
+    assert await holiday_guard(admin=_admin(permissions=["renshe:info_review"]))
     with pytest.raises(ForbiddenException):
-        await holiday_guard(admin=_admin(permissions=["renshe:review"]))
+        await holiday_guard(admin=_admin(permissions=["renshe:payment_review"]))
 
 
 def test_permission_catalog_covers_every_route_literal() -> None:
@@ -339,7 +367,7 @@ def test_list_item_resolves_permissions_and_source() -> None:
     item = AdminSettingsUserListItem.model_validate(
         _admin(permissions=["offline:view"])
     )
-    assert item.permissions == ["offline:manage"]
+    assert item.permissions == []
     assert item.permissions_source == "override"
 
     item = AdminSettingsUserListItem.model_validate(_admin())

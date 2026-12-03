@@ -63,7 +63,7 @@ async def detail(registration_id: int, admin=Depends(require_permission("cert:sa
 
 
 @router.get("/refund-batches")
-async def refund_batches(admin=Depends(require_permission("cert:sangfor"))):
+async def refund_batches(admin=Depends(require_permission("sangfor:payment_review"))):
     return success(data=await service.refund_batches())
 
 
@@ -79,7 +79,7 @@ async def refunds(
     status: Literal["approved", "exception", "succeeded"] | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
-    admin=Depends(require_permission("cert:sangfor")),
+    admin=Depends(require_permission("sangfor:payment_review")),
 ):
     return success(data=await service.refunds(batch_id=batch_id, registration_id=registration_id, keyword=keyword,
         request_kind=request_kind, requested_at_start=requested_at_start, requested_at_end=requested_at_end,

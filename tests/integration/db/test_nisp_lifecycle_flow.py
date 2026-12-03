@@ -849,6 +849,31 @@ async def test_nisp_direct_reject_refund_authorizes_worker(context):
     assert refund.out_refund_no == f'NISP-RF-{refund.id:08d}'
 
 
+async def test_nisp_reject_without_refund_approval_waits_for_payment_review(context):
+    from app.schemas.nisp import NispRejectRefundRequest
+
+    batch, admin_id = await seed(context)
+    user_id, payload = await applicant(context, batch)
+    reg = await NispRegistrationService().create_order(user_id, payload)
+    rejected = await NispRegistrationService().reject_and_refund(
+        admin_id=admin_id,
+        registration_id=reg.id,
+        data=NispRejectRefundRequest(
+            reason_code='review_rejected',
+            reason_detail='资料不符合报名要求',
+        ),
+        approve_refund=False,
+    )
+    assert rejected.status == 'pending_refund_confirmation'
+    async with context.factory() as db:
+        refund = await db.scalar(select(NispRefundRequest).where(
+            NispRefundRequest.registration_id == reg.id
+        ))
+    assert refund.status == 'requested'
+    assert refund.approved_by_admin_id is None
+    assert refund.out_refund_no is None
+
+
 async def test_last_seat_is_not_oversold(context):
     batch, _ = await seed(context, capacity=1)
     applicants = [await applicant(context, batch) for _ in range(2)]

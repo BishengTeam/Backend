@@ -1106,6 +1106,7 @@ class H3cRegistrationService:
         admin_id: int,
         registration_id: int,
         data: H3cRejectRefundRequest,
+        approve_refund: bool = True,
     ) -> H3cRegistrationResponse:
         """Authorize a dedicated H3C refund without waiting for WeChat Pay."""
         async with get_db_ctx() as db:
@@ -1156,7 +1157,9 @@ class H3cRegistrationService:
                     reason_detail=data.reason_detail,
                     admin_id=admin_id,
                 )
-                if refund.status != "succeeded":
+                if not approve_refund:
+                    await db.flush()
+                if approve_refund and refund.status != "succeeded":
                     await db.flush()
                     refund.status = "approved"
                     refund.approved_by_admin_id = admin_id
@@ -1164,9 +1167,15 @@ class H3cRegistrationService:
                     refund.last_error = None
                     refund.out_refund_no = f"H3RF{refund.id:028d}"
                 registration.last_reviewed_at = now
-                registration.status = "refund_processing"
+                registration.status = (
+                    "refund_processing"
+                    if approve_refund or refund.status != "requested"
+                    else "pending_refund_confirmation"
+                )
                 registration.resubmission_due_at = None
-                registration.close_reason = "refund_authorized"
+                registration.close_reason = (
+                    "refund_authorized" if approve_refund else "refund_requested"
+                )
             return await self._admin_registration(registration_id)
 
     async def close_registration(

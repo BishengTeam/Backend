@@ -20,7 +20,7 @@ from app.services.upload import ALLOWED_EXTENSIONS, UploadService
 router = APIRouter(prefix="/cert-attachments", tags=["管理后台-认证附件"])
 
 guard = require_any_permission(
-    "cert:h3c", "cert:nisp", "cert:renshe", "cert:sangfor"
+    "h3c:info_review", "nisp:info_review", "renshe:info_review", "sangfor:info_review"
 )
 VENDOR_PATTERN = "^(h3c|nisp|renshe|sangfor)$"
 CERT_ATTACHMENT_PREFIX = "/api/media/cert-attachments/"

@@ -664,6 +664,7 @@ class NispRegistrationService:
         admin_id: int,
         registration_id: int,
         data: NispRejectRefundRequest,
+        approve_refund: bool = True,
     ) -> NispRegistrationResponse:
         """Authorize a dedicated NISP refund; a worker performs provider I/O."""
         async with get_db_ctx() as db:
@@ -719,7 +720,7 @@ class NispRegistrationService:
                 reason_code=data.reason_code,
                 reason_detail=data.reason_detail,
             )
-            if refund.status in {"requested", "failed"}:
+            if approve_refund and refund.status in {"requested", "failed"}:
                 await db.flush()
                 refund.status = "approved"
                 refund.approved_by_admin_id = admin_id
@@ -727,9 +728,15 @@ class NispRegistrationService:
                 refund.last_error = None
                 refund.out_refund_no = f"NISP-RF-{refund.id:08d}"
             reg.last_reviewed_at = now
-            reg.status = "refund_processing"
+            reg.status = (
+                "refund_processing"
+                if approve_refund or refund.status != "requested"
+                else "pending_refund_confirmation"
+            )
             reg.resubmission_due_at = None
-            reg.close_reason = "refund_authorized"
+            reg.close_reason = (
+                "refund_authorized" if approve_refund else "refund_requested"
+            )
             await db.commit()
             await db.refresh(reg)
             return await self._response(db, reg)

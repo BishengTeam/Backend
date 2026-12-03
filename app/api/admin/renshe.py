@@ -7,7 +7,12 @@ from app.schemas.renshe_project import RensheProjectWrite, RensheProjectResponse
 from app.services.renshe_project import RensheProjectService
 from app.port.exceptions import BusinessException
 
-from app.middleware.auth import require_any_permission, require_permission, require_super_admin
+from app.middleware.auth import (
+    require_any_permission,
+    require_permission,
+    require_reauthenticated_admin,
+    require_super_admin,
+)
 from app.middleware.rate_limit import limiter
 from app.schemas.common import APIResponse, PaginatedData, PaginatedDataWithCounts, success
 from app.schemas.renshe import (
@@ -36,9 +41,9 @@ from app.services.renshe_review import RensheReviewService
 
 router = APIRouter(prefix="/cert-products/renshe", tags=["管理后台-人社报名"])
 
-REVIEW_PERMISSION = "renshe:review"
-EXPORT_PERMISSION = "renshe:export"
-SHARED_READ = require_any_permission("cert:renshe", REVIEW_PERMISSION, EXPORT_PERMISSION)
+REVIEW_PERMISSION = "renshe:info_review"
+EXPORT_PERMISSION = "renshe:info_review"
+SHARED_READ = require_permission("renshe:info_review")
 
 
 @router.get("/references/{document_id}")
@@ -336,7 +341,7 @@ async def list_refunds(
     status: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
-    _admin=Depends(require_permission("cert:renshe")),
+    _admin=Depends(require_permission("renshe:payment_review")),
 ) -> APIResponse[PaginatedDataWithCounts[RensheRefundResponse]]:
     from app.services.renshe_refund import RensheRefundService
 
@@ -370,7 +375,8 @@ async def decide_refund(
     request: Request,
     body: RensheRefundDecision,
     refund_id: int = Path(..., ge=1),
-    admin=Depends(require_super_admin),
+    admin=Depends(require_permission("renshe:payment_review")),
+    _reauth=Depends(require_reauthenticated_admin),
 ) -> APIResponse[RensheRefundResponse]:
     from app.services.renshe_refund import RensheRefundService
 
@@ -549,7 +555,9 @@ async def list_audit_logs(
     ended_at: datetime | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
-    admin=Depends(require_permission("cert:renshe")),
+    admin=Depends(
+        require_any_permission("renshe:info_review", "renshe:payment_review")
+    ),
 ) -> APIResponse[PaginatedData[RensheAuditLogResponse]]:
     from app.services.renshe_audit import RensheAuditQueryService
 

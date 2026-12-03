@@ -6,6 +6,7 @@ from app.api.admin.error_contracts import admin_error_contract
 from app.middleware.auth import (
     require_permission,
     require_reauthenticated_admin,
+    require_super_admin,
 )
 from app.schemas.common import APIResponse, PaginatedData, PaginatedDataWithCounts, success
 from app.schemas.h3c_registration import (
@@ -195,7 +196,7 @@ async def archive_batch(
 )
 async def cancel_batch(
     batch_id: int = Path(..., gt=0),
-    _authorized=Depends(require_permission("cert:h3c")),
+    _authorized=Depends(require_super_admin),
     admin=Depends(require_reauthenticated_admin),
 ) -> APIResponse[H3cExamBatchResponse]:
     # Reauthentication is role-independent but does not replace the preset
@@ -275,15 +276,36 @@ async def review_registration(
 
 
 @router.post(
+    "/registrations/{registration_id}/reject",
+    response_model=APIResponse[H3cRegistrationResponse],
+    summary="拒绝 H3C 报名（仅信息审核）",
+)
+async def reject_registration(
+    body: H3cRejectRefundRequest,
+    registration_id: int = Path(..., gt=0),
+    admin=Depends(require_permission("h3c:info_review")),
+) -> APIResponse[H3cRegistrationResponse]:
+    return success(
+        data=await H3cRegistrationService().reject_and_refund(
+            admin_id=admin.id,
+            registration_id=registration_id,
+            data=body,
+            approve_refund=False,
+        )
+    )
+
+
+@router.post(
     "/registrations/{registration_id}/reject-refund",
     response_model=APIResponse[H3cRegistrationResponse],
-    summary="拒绝 H3C 报名并授权退款",
+    summary="[兼容] 拒绝 H3C 报名并授权退款（仅资金审核）",
+    deprecated=True,
 )
 async def reject_registration_and_refund(
     body: H3cRejectRefundRequest,
     registration_id: int = Path(..., gt=0),
-    _review_admin=Depends(require_permission("cert:h3c")),
-    _refund_admin=Depends(require_permission("cert:h3c")),
+    _review_admin=Depends(require_permission("h3c:info_review")),
+    _refund_admin=Depends(require_permission("h3c:payment_review")),
     _reauth_admin=Depends(require_reauthenticated_admin),
 ) -> APIResponse[H3cRegistrationResponse]:
     return success(
@@ -372,7 +394,7 @@ async def list_refunds(
     status: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
-    _admin=Depends(require_permission("cert:h3c")),
+    _admin=Depends(require_permission("h3c:payment_review")),
 ) -> APIResponse[PaginatedDataWithCounts[H3cRefundResponse]]:
     return success(
         data=await H3cRefundService().list_refunds(
@@ -400,7 +422,7 @@ async def list_refunds(
 async def confirm_refund(
     body: H3cRefundConfirmRequest,
     refund_id: int = Path(..., gt=0),
-    _authorized=Depends(require_permission("cert:h3c")),
+    _authorized=Depends(require_permission("h3c:payment_review")),
     admin=Depends(require_reauthenticated_admin),
 ) -> APIResponse[H3cRefundResponse]:
     return success(

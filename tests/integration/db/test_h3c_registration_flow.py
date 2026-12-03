@@ -566,6 +566,36 @@ async def test_h3c_direct_reject_refund_authorizes_worker(context):
     assert refund.out_refund_no == f"H3RF{refund.id:028d}"
 
 
+async def test_h3c_reject_without_refund_approval_waits_for_payment_review(context):
+    from app.domain.h3c.src.index import H3cRefundRequest
+    from app.schemas.h3c_registration import H3cRejectRefundRequest
+    from app.services.h3c_registration import H3cRegistrationService
+
+    seed = await _seed(context)
+    created = await H3cRegistrationService().create_order(
+        seed.user_id, _request(context, seed)
+    )
+    rejected = await H3cRegistrationService().reject_and_refund(
+        admin_id=seed.admin_id,
+        registration_id=created.id,
+        data=H3cRejectRefundRequest(
+            reason_code="review_rejected",
+            reason_detail="资料不符合报名要求",
+        ),
+        approve_refund=False,
+    )
+    assert rejected.status == "pending_refund_confirmation"
+    async with context.factory() as db:
+        refund = await db.scalar(
+            select(H3cRefundRequest).where(
+                H3cRefundRequest.registration_id == created.id
+            )
+        )
+    assert refund.status == "requested"
+    assert refund.approved_by_admin_id is None
+    assert refund.out_refund_no is None
+
+
 async def test_h3c_order_accepts_cert_product_only_batch(context):
     """批次编码仅存在于认证产品（cert_product）时，报名不再被旧表校验拦截。"""
     from app.services.h3c_registration import H3cRegistrationService

@@ -13,7 +13,12 @@ from app.services.certification_journey import CertificationJourneyService, user
 router = APIRouter(prefix="/cert/enrollment", tags=["认证统一报名"])
 admin_router = APIRouter(prefix="/certification-journeys", tags=["管理后台-认证报名须知"])
 service = CertificationJourneyService()
-WRITE_PERMISSION = {"h3c": "cert:h3c", "nisp": "cert:nisp", "renshe": "cert:renshe", "sangfor": "cert:sangfor"}
+WRITE_PERMISSION = {
+    "h3c": "h3c:info_review",
+    "nisp": "nisp:info_review",
+    "renshe": "renshe:info_review",
+    "sangfor": "sangfor:info_review",
+}
 
 
 async def journey_admin(request: Request, vendor: CertificationVendor, admin=Depends(require_normal_admin)):

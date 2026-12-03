@@ -3,7 +3,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 
-from app.middleware.auth import require_permission, require_super_admin
+from app.middleware.auth import require_normal_admin, require_permission, require_super_admin
+from app.policy.permissions import VENDORS, admin_has_permission
+from app.port.exceptions import ForbiddenException
 from app.schemas.common import APIResponse, PaginatedData, success
 from app.schemas.order import OrderResponse, OrderStatus
 from app.schemas.plan import (
@@ -20,13 +22,38 @@ from app.services.plan_order_management import PlanOrderManagementService
 router = APIRouter(tags=["管理后台-批次管理"])
 
 
+def _plan_vendor(code: str) -> str | None:
+    if code in VENDORS:
+        return code
+    upper = code.upper()
+    if upper.startswith("H3C"):
+        return "h3c"
+    if upper.startswith("NISP"):
+        return "nisp"
+    if upper.startswith("SANGFOR"):
+        return "sangfor"
+    if upper.startswith("RS-") or upper == "RENSHE":
+        return "renshe"
+    return None
+
+
+async def plan_info_admin(
+    code: str = Path(..., description="认证产品代码"),
+    admin=Depends(require_normal_admin),
+):
+    vendor = _plan_vendor(code)
+    if vendor is None or not admin_has_permission(admin, f"{vendor}:info_review"):
+        raise ForbiddenException("缺少对应认证的信息审核权限")
+    return admin
+
+
 class MultiProjectUpdate(BaseModel):
     price_cents: int | None = Field(None, ge=1)
     is_active: bool | None = None
 
 
 @router.get("/renshe/multi-batches", response_model=APIResponse[list[PlanResponse]])
-async def list_multi_batches(_admin=Depends(require_permission("user:list"))):
+async def list_multi_batches(_admin=Depends(require_permission("renshe:info_review"))):
     rows = await PlanService().list_renshe_plans()
     return success(data=[item for item in rows if item.product_type is None])
 
@@ -34,7 +61,7 @@ async def list_multi_batches(_admin=Depends(require_permission("user:list"))):
 @router.post("/renshe/multi-batches", response_model=APIResponse[PlanResponse])
 async def create_multi_batch(
     body: PlanCreate,
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().create_renshe_multi_batch(body, admin_id=admin.id)
@@ -45,7 +72,7 @@ async def create_multi_batch(
 async def update_multi_batch(
     body: PlanUpdate,
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().update_renshe_multi_batch(
@@ -62,7 +89,7 @@ async def update_multi_project(
     body: MultiProjectUpdate,
     plan_id: int = Path(..., ge=1),
     project_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().update_multi_project(
@@ -78,7 +105,7 @@ async def update_multi_project(
 @router.put("/renshe/multi-batches/{plan_id}/publish", response_model=APIResponse[PlanResponse])
 async def publish_multi_batch(
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().publish_plan(plan_id, None, admin_id=admin.id, multi_only=True),
@@ -89,7 +116,7 @@ async def publish_multi_batch(
 @router.put("/renshe/multi-batches/{plan_id}/close-registration", response_model=APIResponse[PlanResponse])
 async def close_multi_batch(
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().close_registration(plan_id, None, admin_id=admin.id, multi_only=True),
@@ -100,7 +127,7 @@ async def close_multi_batch(
 @router.put("/renshe/multi-batches/{plan_id}/archive", response_model=APIResponse[PlanResponse])
 async def archive_multi_batch(
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_permission("renshe:info_review")),
 ):
     return success(
         data=await PlanService().archive_plan(plan_id, None, admin_id=admin.id, multi_only=True),
@@ -111,7 +138,7 @@ async def archive_multi_batch(
 @router.put("/renshe/multi-batches/{plan_id}/cancel", response_model=APIResponse[PlanResponse])
 async def cancel_multi_batch(
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_super_admin),
 ):
     return success(
         data=await PlanService().cancel_plan(plan_id, None, admin_id=admin.id, multi_only=True),
@@ -133,7 +160,7 @@ async def finalize_multi_batch(
 @router.delete("/renshe/multi-batches/{plan_id}", response_model=APIResponse)
 async def delete_multi_batch(
     plan_id: int = Path(..., ge=1),
-    _admin=Depends(require_permission("user:write")),
+    _admin=Depends(require_super_admin),
 ):
     await PlanService().delete_plan(plan_id, None, multi_only=True)
     return success(message="批次已删除")
@@ -146,10 +173,8 @@ async def delete_multi_batch(
 async def preview_multi_batch_impact(
     plan_id: int = Path(..., ge=1),
     action: PlanImpactAction = Query(..., description="危险操作：cancel 或 finalize"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_super_admin),
 ):
-    if action == "finalize":
-        await require_super_admin(admin)
     return success(
         data=await PlanService().preview_impact(plan_id, None, action=action, multi_only=True)
     )
@@ -161,7 +186,7 @@ async def preview_multi_batch_impact(
 )
 async def list_plans(
     code: str = Path(..., description="认证产品代码，如 H3C-RE"),
-    _admin=Depends(require_permission("user:list")),
+    _admin=Depends(plan_info_admin),
 ):
     """获取指定认证产品下的所有批次（含 enrolled 计数）"""
     result = await PlanService().list_plans(code)
@@ -226,7 +251,7 @@ async def list_plan_approvals(
 async def create_plan(
     body: PlanCreate,
     code: str = Path(..., description="认证产品代码"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(plan_info_admin),
 ):
     result = await PlanService().create_plan(code, body, admin_id=admin.id)
     return success(data=result)
@@ -240,7 +265,7 @@ async def update_plan(
     body: PlanUpdate,
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., description="批次 ID"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(plan_info_admin),
 ):
     result = await PlanService().update_plan(
         plan_id, body, product_type=code, admin_id=admin.id
@@ -255,7 +280,7 @@ async def update_plan(
 async def publish_plan(
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., description="批次 ID"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(plan_info_admin),
 ):
     result = await PlanService().publish_plan(
         plan_id, product_type=code, admin_id=admin.id
@@ -270,7 +295,7 @@ async def publish_plan(
 async def archive_plan(
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., description="批次 ID"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(plan_info_admin),
 ):
     result = await PlanService().archive_plan(
         plan_id, product_type=code, admin_id=admin.id
@@ -285,7 +310,7 @@ async def archive_plan(
 async def cancel_plan(
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., description="批次 ID"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_super_admin),
 ):
     result = await PlanService().cancel_plan(
         plan_id, product_type=code, admin_id=admin.id
@@ -301,7 +326,7 @@ async def cancel_plan(
 async def close_registration(
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., ge=1),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(plan_info_admin),
 ):
     result = await PlanService().close_registration(
         plan_id, product_type=code, admin_id=admin.id
@@ -322,7 +347,7 @@ async def preview_plan_impact(
     code: str = Path(..., description="人社报考项目的系统标识"),
     plan_id: int = Path(..., ge=1, description="批次 ID"),
     action: PlanImpactAction = Query(..., description="危险操作：cancel 或 finalize"),
-    admin=Depends(require_permission("user:write")),
+    admin=Depends(require_super_admin),
 ) -> APIResponse[PlanImpactResponse]:
     if action == "finalize":
         await require_super_admin(admin)
@@ -358,7 +383,7 @@ async def finalize_plan(
 async def delete_plan(
     code: str = Path(..., description="认证产品代码"),
     plan_id: int = Path(..., description="批次 ID"),
-    _admin=Depends(require_permission("user:write")),
+    _admin=Depends(require_super_admin),
 ):
     await PlanService().delete_plan(plan_id, product_type=code)
     return success(message="批次已删除")

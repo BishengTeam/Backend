@@ -46,15 +46,21 @@ class TestRolePermissions:
         assert permissions == ["course:manage", "quiz:course"]
 
     def test_cert_admin_manages_all_certification_business(self):
-        from app.policy.permissions import ROLE_PERMISSIONS
+        from app.policy.permissions import ROLE_PERMISSIONS, resolve_admin_permissions
 
         permissions = ROLE_PERMISSIONS["cert_admin"]
         assert set(permissions) == {
             "content:manage",
             "user:manage",
-            "order:manage",
-            "cert:h3c",
-            "cert:nisp",
-            "cert:renshe",
-            "cert:sangfor",
+            "order:view",
+            "h3c:info_review",
+            "nisp:info_review",
+            "renshe:info_review",
+            "sangfor:info_review",
         }
+
+        admin = type("Admin", (), {"role": "cert_admin", "permissions": None})()
+        expanded = resolve_admin_permissions(admin)
+        assert "order:list" in expanded
+        assert "order:write" not in expanded
+        assert "order:manage" not in expanded

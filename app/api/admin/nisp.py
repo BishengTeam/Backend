@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 
-from app.middleware.auth import require_permission, require_reauthenticated_admin
+from app.middleware.auth import require_permission, require_reauthenticated_admin, require_super_admin
 from app.schemas.common import APIResponse, PaginatedData, PaginatedDataWithCounts, success
 from app.schemas.nisp import (
     NispExportCreate,
@@ -109,7 +109,7 @@ async def close_registration(
 @router.post("/batches/{batch_id}/cancel", response_model=APIResponse[NispExamBatchResponse])
 async def cancel_batch(
     batch_id: int,
-    admin=Depends(require_permission("cert:nisp")),
+    admin=Depends(require_super_admin),
 ) -> APIResponse[NispExamBatchResponse]:
     return success(data=await _service.cancel_batch(batch_id, admin_id=admin.id))
 
@@ -224,14 +224,34 @@ async def review_registration(
 
 
 @router.post(
+    "/registrations/{registration_id}/reject",
+    response_model=APIResponse[NispRegistrationResponse],
+)
+async def reject_registration(
+    registration_id: int,
+    body: NispRejectRefundRequest,
+    admin=Depends(require_permission("nisp:info_review")),
+) -> APIResponse[NispRegistrationResponse]:
+    return success(
+        data=await NispRegistrationService().reject_and_refund(
+            admin_id=admin.id,
+            registration_id=registration_id,
+            data=body,
+            approve_refund=False,
+        )
+    )
+
+
+@router.post(
     "/registrations/{registration_id}/reject-refund",
     response_model=APIResponse[NispRegistrationResponse],
+    deprecated=True,
 )
 async def reject_registration_and_refund(
     registration_id: int,
     body: NispRejectRefundRequest,
-    _review_admin=Depends(require_permission("cert:nisp")),
-    _refund_admin=Depends(require_permission("cert:nisp")),
+    _review_admin=Depends(require_permission("nisp:info_review")),
+    _refund_admin=Depends(require_permission("nisp:payment_review")),
     _reauth_admin=Depends(require_reauthenticated_admin),
 ) -> APIResponse[NispRegistrationResponse]:
     return success(
@@ -369,7 +389,7 @@ async def list_refunds(
     status: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
-    _admin=Depends(require_permission("cert:nisp")),
+    _admin=Depends(require_permission("nisp:payment_review")),
 ):
     """List NISP refund requests."""
     result = await NispRefundService().list_refunds(
@@ -391,7 +411,8 @@ async def list_refunds(
 @router.post("/refunds/{refund_id}/confirm", response_model=APIResponse[NispRefundResponse])
 async def confirm_refund(
     refund_id: int,
-    _admin=Depends(require_permission("cert:nisp")),
+    _admin=Depends(require_permission("nisp:payment_review")),
+    _reauth=Depends(require_reauthenticated_admin),
 ):
     """Confirm and process a NISP refund."""
     result = await NispRefundService().confirm(
@@ -410,7 +431,7 @@ async def confirm_refund(
 )
 async def reconcile_refund(
     refund_id: int,
-    _admin=Depends(require_permission("cert:nisp")),
+    _admin=Depends(require_permission("nisp:payment_review")),
 ):
     """Retired: WeChat Pay is no longer provisioned."""
 

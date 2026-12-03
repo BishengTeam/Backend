@@ -108,6 +108,7 @@ def test_admin_refunds_requires_vendor_grant_and_validates_filters(monkeypatch):
     mocked = AsyncMock(return_value=result)
     monkeypatch.setattr(service, "refunds", mocked)
     monkeypatch.setattr(service, "refund_batches", AsyncMock(return_value=[{"id": 7, "name": "批次"}]))
+    monkeypatch.setattr(service, "batches", AsyncMock(return_value=[]))
     client = TestClient(app)
     url = "/admin/cert-products/sangfor/refunds"
     assert client.get(url).status_code == 401
@@ -121,8 +122,13 @@ def test_admin_refunds_requires_vendor_grant_and_validates_filters(monkeypatch):
     app.dependency_overrides[require_normal_admin] = lambda: SimpleNamespace(id=101, role="ledger_reader")
     assert client.get("/admin/cert-products/sangfor/batches").status_code == 403
     assert client.get("/admin/cert-products/sangfor/refund-batches").status_code == 403
-    monkeypatch.setitem(ROLE_PERMISSIONS, "ledger_reader", ["cert:sangfor"])
+    monkeypatch.setitem(ROLE_PERMISSIONS, "ledger_reader", ["sangfor:payment_review"])
     assert client.get("/admin/cert-products/sangfor/refund-batches").json()["data"] == [{"id": 7, "name": "批次"}]
+    assert client.get("/admin/cert-products/sangfor/batches").status_code == 403
+    monkeypatch.setitem(ROLE_PERMISSIONS, "ledger_reader", ["sangfor:info_review"])
+    assert client.get("/admin/cert-products/sangfor/batches").status_code == 200
+    assert client.get("/admin/cert-products/sangfor/refund-batches").status_code == 403
+    monkeypatch.setitem(ROLE_PERMISSIONS, "ledger_reader", ["sangfor:payment_review"])
     response = client.get(url, params={"batch_id": 7, "registration_id": 8, "request_kind": "exception", "group": "abnormal",
         "keyword": "考生", "requested_at_start": "2026-10-01T00:00:00+08:00", "page_size": 20})
     assert response.status_code == 200

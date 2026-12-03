@@ -186,7 +186,7 @@ class ConsultationGroupService:
         from app.domain.h3c.src.index import H3cExamBatch
 
         if await db.scalar(select(H3cExamBatch.id).where(H3cExamBatch.plan_id == plan.id)):
-            return "cert:h3c"
+            return "h3c:info_review"
         if plan.product_type is None:
             from app.domain.renshe.src.index import RensheBatchProject
 
@@ -195,18 +195,18 @@ class ConsultationGroupService:
                 .where(RensheBatchProject.plan_id == plan.id)
                 .limit(1)
             ):
-                return "cert:renshe"
+                return "renshe:info_review"
         product = await db.scalar(
             select(CertProduct).where(CertProduct.code == plan.product_type)
         ) if plan.product_type is not None else None
         product_type = product.type if product is not None else ""
         normalized = (plan.product_type or "").strip().upper()
         if product_type == "nisp" or normalized.startswith("NISP-"):
-            return "cert:nisp"
+            return "nisp:info_review"
         if product_type == "h3c" or normalized.startswith("H3C"):
-            return "cert:h3c"
+            return "h3c:info_review"
         if product_type == "renshe" or normalized == "RS-ZY":
-            return "cert:renshe"
+            return "renshe:info_review"
         if product_type == "sangfor" or normalized.startswith("SANGFOR"):
-            return "cert:sangfor"
+            return "sangfor:info_review"
         return "content:write"
