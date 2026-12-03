@@ -1037,6 +1037,7 @@ class H3cRegistrationService:
                     rejected_material_types=decision_data.rejected_material_types or None,
                     material_version_ids=[int(value) for value in current_material_ids],
                     reviewer_admin_id=admin_id,
+                    review_scope="info",
                     reviewed_at=now,
                 )
                 db.add(review)
@@ -1146,6 +1147,7 @@ class H3cRegistrationService:
                     reason_code=data.reason_code,
                     reason_detail=data.reason_detail,
                     reviewer_admin_id=admin_id,
+                    review_scope="info",
                     reviewed_at=now,
                 )
                 db.add(review)
@@ -1393,6 +1395,7 @@ class H3cRegistrationService:
             reason_detail=reason_detail,
             amount_cents=order.price,
             requested_by_admin_id=admin_id,
+            requested_scope="info",
             requested_at=_now(),
         )
         db.add(refund)

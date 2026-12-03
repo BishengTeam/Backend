@@ -49,6 +49,7 @@ async def request_refund(db, registration, order, *, reason_code: str,
         user_id=registration.user_id, request_kind=request_kind,
         reason_code=reason_code, reason_detail=reason_detail,
         amount_cents=order.price, status="requested",
+        requested_scope="info",
         requested_at=datetime.now(timezone.utc),
     )
     db.add(refund)

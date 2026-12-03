@@ -289,6 +289,7 @@ class H3cReviewResponse(BaseModel):
     reason_detail: str | None
     rejected_material_types: list[str] | None
     reviewer_admin_id: int
+    review_scope: str = "info"
     reviewed_at: datetime
 
     model_config = {"from_attributes": True}
@@ -508,9 +509,14 @@ class H3cRefundResponse(BaseModel):
     reason_detail: str | None
     amount_cents: int
     status: str
+    requested_scope: str = "info"
+    decided_scope: str | None = None
     requested_at: datetime
     approved_by_admin_id: int | None
     approved_at: datetime | None
+    rejected_by_admin_id: int | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
     exam_date: datetime | None = None
     exam_location: str | None = None
     out_refund_no: str | None
@@ -525,6 +531,10 @@ class H3cRefundResponse(BaseModel):
     product_label: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class H3cRefundRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
 
 
 class H3cCloseRequest(BaseModel):

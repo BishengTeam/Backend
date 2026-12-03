@@ -2,12 +2,18 @@
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.adapter.database import get_db_ctx
-from app.domain.nisp.src import NispRefundRequest, NispRegistration
+from app.domain.nisp.src import (
+    NispCorrectionRequest,
+    NispExamBatch,
+    NispRefundRequest,
+    NispRegistration,
+    NispReview,
+)
 from app.domain.plan.src.index import Plan
 from app.domain.order.src.index import Order, apply_order_status_transition
 from app.models.cert_product import CertProduct
@@ -24,6 +30,7 @@ from app.services.refund_recovery import (
     format_refund_error,
     provider_refund_is_missing,
 )
+from app.services.admin_security_audit import AdminSecurityAuditService
 
 
 def _now() -> datetime:
@@ -193,6 +200,88 @@ class NispRefundService:
             return await self._complete_zero_refund(refund_id)
         return await self._submit(prepared)
 
+    async def reject(
+        self,
+        *,
+        admin_id: int,
+        refund_id: int,
+        reason: str,
+    ) -> NispRefundResponse:
+        """流水审核驳回退款申请：不退款，报名退回信息审核补正队列。"""
+
+        async with get_db_ctx() as db:
+            refund, _order, registration = await self._lock_refund_chain(
+                db, refund_id
+            )
+            if refund.status != "requested":
+                raise ConflictException("仅待处理的 NISP 退款申请可以驳回")
+            if refund.request_kind != "review_failed":
+                raise ConflictException("该退款来源不支持驳回，请按订单异常流程处理")
+            now = _now()
+            batch = await db.get(NispExamBatch, registration.batch_id)
+            window_hours = batch.resubmission_window_hours if batch else 72
+            max_resubmissions = batch.max_resubmissions if batch else 2
+
+            refund.status = "rejected"
+            refund.decided_scope = "payment"
+            refund.rejected_by_admin_id = admin_id
+            refund.rejected_at = now
+            refund.rejection_reason = reason.strip()
+
+            if registration.resubmission_count >= max_resubmissions:
+                registration.resubmission_count = max(0, max_resubmissions - 1)
+            registration.status = "rejected_awaiting_resubmission"
+            registration.resubmission_due_at = now + timedelta(hours=window_hours)
+            registration.closed_at = None
+            registration.close_reason = None
+
+            await db.execute(
+                update(NispCorrectionRequest)
+                .where(
+                    NispCorrectionRequest.registration_id == registration.id,
+                    NispCorrectionRequest.status == "pending",
+                )
+                .values(status="expired")
+            )
+            latest_review = await db.scalar(
+                select(NispReview)
+                .where(NispReview.registration_id == registration.id)
+                .order_by(NispReview.id.desc())
+                .limit(1)
+            )
+            materials = list(
+                getattr(latest_review, "rejected_material_types", None) or []
+            )
+            db.add(
+                NispCorrectionRequest(
+                    registration_id=registration.id,
+                    review_id=latest_review.id if latest_review else None,
+                    allowed_fields=[],
+                    allowed_material_types=materials or None,
+                    reason_code="refund_rejected",
+                    reason_detail=reason.strip(),
+                    due_at=registration.resubmission_due_at,
+                    status="pending",
+                    created_by_admin_id=admin_id,
+                )
+            )
+            AdminSecurityAuditService.append(
+                db,
+                action="refund.rejected",
+                result="succeeded",
+                actor_admin_id=admin_id,
+                summary={
+                    "review_scope": "payment",
+                    "refund_id": refund.id,
+                    "registration_id": registration.id,
+                    "order_id": refund.order_id,
+                    "reason": reason.strip(),
+                },
+            )
+            await db.commit()
+            await db.refresh(refund)
+            return self._response(refund)
+
     async def _prepare(
         self,
         *,
@@ -218,6 +307,7 @@ class NispRefundService:
                 refund.status = "approved"
                 refund.approved_by_admin_id = admin_id
                 refund.approved_at = datetime.now(timezone.utc)
+                refund.decided_scope = "payment"
                 refund.last_error = None
                 await db.commit()
                 return self._response(refund)
@@ -232,6 +322,7 @@ class NispRefundService:
             refund.status = "approved"
             refund.approved_by_admin_id = admin_id
             refund.approved_at = _now()
+            refund.decided_scope = "payment"
             refund.last_error = None
             if refund.requested_by_admin_id is None:
                 refund.requested_by_admin_id = admin_id
@@ -257,6 +348,7 @@ class NispRefundService:
                 registration.closed_at = now
                 registration.close_reason = "refund_completed"
             refund.status = "succeeded"
+            refund.decided_scope = "payment"
             refund.succeeded_at = now
             await db.commit()
             await db.refresh(refund)
@@ -473,10 +565,15 @@ class NispRefundService:
             reason_detail=refund.reason_detail,
             amount_cents=refund.amount_cents,
             status=refund.status,
+            requested_scope=refund.requested_scope,
+            decided_scope=refund.decided_scope,
             requested_by_admin_id=refund.requested_by_admin_id,
             requested_at=refund.requested_at,
             approved_by_admin_id=refund.approved_by_admin_id,
             approved_at=refund.approved_at,
+            rejected_by_admin_id=refund.rejected_by_admin_id,
+            rejected_at=refund.rejected_at,
+            rejection_reason=refund.rejection_reason,
             out_refund_no=refund.out_refund_no,
             processing_at=refund.processing_at,
             succeeded_at=refund.succeeded_at,

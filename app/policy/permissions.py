@@ -101,33 +101,17 @@ PERMISSION_GRANTS: dict[str, tuple[str, ...]] = {
     "h3c:payment_review": (
         "h3c:payment_review",
         "h3c:refund",
-        "offline:view",
-        "offline:confirm",
-        "offline:return",
-        "offline:refund",
     ),
     "nisp:payment_review": (
         "nisp:payment_review",
         "nisp:refund",
-        "offline:view",
-        "offline:confirm",
-        "offline:return",
-        "offline:refund",
     ),
     "renshe:payment_review": (
         "renshe:payment_review",
-        "offline:view",
-        "offline:confirm",
-        "offline:return",
-        "offline:refund",
     ),
     "sangfor:payment_review": (
         "sangfor:payment_review",
         "sangfor:refund",
-        "offline:view",
-        "offline:confirm",
-        "offline:return",
-        "offline:refund",
     ),
     "competition:manage": (
         "competition:list",

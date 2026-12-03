@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -49,6 +49,7 @@ async def context(monkeypatch):
     from app.domain.order.src.index import Inventory, InventoryRecord, Order
     from app.domain.plan.src.index import Plan
     from app.domain.user.src.index import AdminUser, User, UserRealname
+    from app.domain.user.src.index import AdminSecurityAudit
     from app.domain.certification.src.index import Certification
     from app.models.cert_product import CertProduct
 
@@ -126,6 +127,27 @@ async def context(monkeypatch):
         )
         await db.execute(delete(CertProduct).where(CertProduct.code.like(f"{prefix}%")))
         await db.execute(delete(UserRealname).where(UserRealname.user_id.in_(user_ids)))
+        await db.execute(
+            text(
+                "ALTER TABLE admin_security_audit "
+                "DISABLE TRIGGER trg_admin_security_audit_append_only"
+            )
+        )
+        await db.execute(
+            delete(AdminSecurityAudit).where(
+                AdminSecurityAudit.actor_admin_id.in_(
+                    select(AdminUser.id).where(
+                        AdminUser.username.like(f"{prefix}%")
+                    )
+                )
+            )
+        )
+        await db.execute(
+            text(
+                "ALTER TABLE admin_security_audit "
+                "ENABLE TRIGGER trg_admin_security_audit_append_only"
+            )
+        )
         await db.execute(
             delete(AdminUser).where(AdminUser.username.like(f"{prefix}%"))
         )
@@ -594,6 +616,122 @@ async def test_h3c_reject_without_refund_approval_waits_for_payment_review(conte
     assert refund.status == "requested"
     assert refund.approved_by_admin_id is None
     assert refund.out_refund_no is None
+
+
+async def test_h3c_refund_reject_restores_correction_window(context, monkeypatch):
+    from app.domain.h3c.src.index import (
+        H3cCorrectionRequest,
+        H3cRefundRequest,
+        H3cRegistration,
+        H3cReview,
+    )
+    from app.domain.user.src.index import AdminSecurityAudit
+    from app.schemas.h3c_registration import H3cRejectRefundRequest
+    from app.services import h3c_refund as refund_module
+    from app.services.h3c_registration import H3cRegistrationService
+
+    monkeypatch.setattr(refund_module, "get_db_ctx", context.db_ctx)
+    seed = await _seed(context)
+    created = await H3cRegistrationService().create_order(
+        seed.user_id, _request(context, seed)
+    )
+    await H3cRegistrationService().reject_and_refund(
+        admin_id=seed.admin_id,
+        registration_id=created.id,
+        data=H3cRejectRefundRequest(
+            reason_code="review_rejected",
+            reason_detail="资料不符合报名要求",
+        ),
+        approve_refund=False,
+    )
+    async with context.factory() as db:
+        refund = await db.scalar(
+            select(H3cRefundRequest).where(
+                H3cRefundRequest.registration_id == created.id
+            )
+        )
+        assert refund is not None
+        refund_id = refund.id
+
+    rejected = await refund_module.H3cRefundService().reject(
+        admin_id=seed.admin_id,
+        refund_id=refund_id,
+        reason="银行凭证与订单不一致",
+    )
+    assert rejected.status == "rejected"
+    assert rejected.decided_scope == "payment"
+    assert rejected.rejection_reason == "银行凭证与订单不一致"
+
+    async with context.factory() as db:
+        refund = await db.get(H3cRefundRequest, refund_id)
+        registration = await db.get(H3cRegistration, created.id)
+        review = await db.scalar(
+            select(H3cReview)
+            .where(H3cReview.registration_id == created.id)
+            .order_by(H3cReview.id.desc())
+            .limit(1)
+        )
+        correction = await db.scalar(
+            select(H3cCorrectionRequest).where(
+                H3cCorrectionRequest.registration_id == created.id,
+                H3cCorrectionRequest.status == "pending",
+            )
+        )
+        audit = await db.scalar(
+            select(AdminSecurityAudit)
+            .where(AdminSecurityAudit.action == "refund.rejected")
+            .order_by(AdminSecurityAudit.id.desc())
+            .limit(1)
+        )
+    assert refund is not None and refund.status == "rejected"
+    assert refund.requested_scope == "info"
+    assert review is not None and review.review_scope == "info"
+    assert registration is not None
+    assert registration.status == "rejected_awaiting_resubmission"
+    assert registration.resubmission_due_at is not None
+    assert registration.close_reason is None
+    assert correction is not None
+    assert audit is not None
+    assert audit.summary["review_scope"] == "payment"
+    assert audit.summary["refund_id"] == refund_id
+
+
+async def test_h3c_refund_reject_rejects_non_pending_refund(context, monkeypatch):
+    from app.domain.h3c.src.index import H3cRefundRequest
+    from app.port.exceptions import ConflictException
+    from app.services import h3c_refund as refund_module
+
+    monkeypatch.setattr(refund_module, "get_db_ctx", context.db_ctx)
+    seed = await _seed(context)
+    from app.schemas.h3c_registration import H3cRejectRefundRequest
+    from app.services.h3c_registration import H3cRegistrationService
+
+    created = await H3cRegistrationService().create_order(
+        seed.user_id, _request(context, seed)
+    )
+    await H3cRegistrationService().reject_and_refund(
+        admin_id=seed.admin_id,
+        registration_id=created.id,
+        data=H3cRejectRefundRequest(
+            reason_code="review_rejected",
+            reason_detail="资料不符合报名要求",
+        ),
+        approve_refund=True,
+    )
+    async with context.factory() as db:
+        refund = await db.scalar(
+            select(H3cRefundRequest).where(
+                H3cRefundRequest.registration_id == created.id
+            )
+        )
+        assert refund is not None
+        refund_id = refund.id
+    with pytest.raises(ConflictException):
+        await refund_module.H3cRefundService().reject(
+            admin_id=seed.admin_id,
+            refund_id=refund_id,
+            reason="不应允许",
+        )
 
 
 async def test_h3c_order_accepts_cert_product_only_batch(context):

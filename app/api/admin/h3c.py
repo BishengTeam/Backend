@@ -20,6 +20,7 @@ from app.schemas.h3c_registration import (
     H3cExportPrecheckRequest,
     H3cExportPrecheckResponse,
     H3cRefundConfirmRequest,
+    H3cRefundRejectRequest,
     H3cRefundResponse,
     H3cRegistrationResponse,
     H3cReviewDecision,
@@ -278,12 +279,13 @@ async def review_registration(
 @router.post(
     "/registrations/{registration_id}/reject",
     response_model=APIResponse[H3cRegistrationResponse],
-    summary="拒绝 H3C 报名（仅信息审核）",
+    summary="信息审核拒绝 H3C 报名并生成退款申请",
 )
 async def reject_registration(
     body: H3cRejectRefundRequest,
     registration_id: int = Path(..., gt=0),
     admin=Depends(require_permission("h3c:info_review")),
+    _reauth=Depends(require_reauthenticated_admin),
 ) -> APIResponse[H3cRegistrationResponse]:
     return success(
         data=await H3cRegistrationService().reject_and_refund(
@@ -431,6 +433,27 @@ async def confirm_refund(
             refund_id=refund_id,
         ),
         message="H3C 退款已确认提交",
+    )
+
+
+@router.post(
+    "/refunds/{refund_id}/reject",
+    response_model=APIResponse[H3cRefundResponse],
+    summary="流水审核驳回 H3C 退款申请",
+)
+async def reject_refund(
+    body: H3cRefundRejectRequest,
+    refund_id: int = Path(..., gt=0),
+    _authorized=Depends(require_permission("h3c:payment_review")),
+    admin=Depends(require_reauthenticated_admin),
+) -> APIResponse[H3cRefundResponse]:
+    return success(
+        data=await H3cRefundService().reject(
+            admin_id=admin.id,
+            refund_id=refund_id,
+            reason=body.reason,
+        ),
+        message="H3C 退款已驳回",
     )
 
 

@@ -410,7 +410,11 @@ class RensheReviewService:
                     application_id=application.id,
                     version_id=application.current_version_id,
                     result="succeeded",
-                    summary={"stage": stage, "decision": data.decision},
+                    summary={
+                        "review_scope": "info",
+                        "stage": stage,
+                        "decision": data.decision,
+                    },
                 )
             )
             await db.commit()
@@ -485,6 +489,7 @@ class RensheReviewService:
                     version_id=application.current_version_id,
                     result="succeeded",
                     summary={
+                        "review_scope": "info",
                         "from_status": from_status,
                         "to_status": "initial_rejected",
                     },
@@ -651,7 +656,11 @@ class RensheReviewService:
                     application_id=application.id,
                     version_id=review.version_id,
                     result="succeeded",
-                    summary={"from": current_decision, "to": data.to_decision},
+                    summary={
+                        "review_scope": "info",
+                        "from": current_decision,
+                        "to": data.to_decision,
+                    },
                 )
             )
             await db.commit()

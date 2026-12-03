@@ -12,6 +12,7 @@ from app.schemas.nisp import (
     NispExportPrecheckRequest,
     NispExportPrecheckResponse,
     NispRefundResponse,
+    NispRefundRejectRequest,
     NispExamBatchCreate,
     NispExamBatchResponse,
     NispExamBatchUpdate,
@@ -231,6 +232,7 @@ async def reject_registration(
     registration_id: int,
     body: NispRejectRefundRequest,
     admin=Depends(require_permission("nisp:info_review")),
+    _reauth=Depends(require_reauthenticated_admin),
 ) -> APIResponse[NispRegistrationResponse]:
     return success(
         data=await NispRegistrationService().reject_and_refund(
@@ -419,6 +421,23 @@ async def confirm_refund(
         admin_id=_admin.id, refund_id=refund_id
     )
     return success(data=result)
+
+
+@router.post(
+    "/refunds/{refund_id}/reject",
+    response_model=APIResponse[NispRefundResponse],
+)
+async def reject_refund(
+    refund_id: int,
+    body: NispRefundRejectRequest,
+    _admin=Depends(require_permission("nisp:payment_review")),
+    _reauth=Depends(require_reauthenticated_admin),
+):
+    """Reject a pending NISP refund and return the registration to correction."""
+    result = await NispRefundService().reject(
+        admin_id=_admin.id, refund_id=refund_id, reason=body.reason
+    )
+    return success(data=result, message="NISP 退款已驳回")
 
 
 @router.post(

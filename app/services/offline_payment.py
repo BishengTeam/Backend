@@ -119,6 +119,7 @@ class OfflinePaymentService:
             return False
         audit = OfflinePaymentAudit(order_id=order.id, actor_id=actor_id, action=action,
             request_key=data.request_key, payload_hash=digest(payload), summary={
+                "review_scope": "payment",
                 "version": data.expected_version, "expected_version": data.expected_version, "note": data.note,
                 "expected_amount_cents": order.price,
                 "amount_cents": getattr(data, "amount_cents", None),

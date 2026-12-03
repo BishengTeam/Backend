@@ -618,6 +618,7 @@ class NispRegistrationService:
                 reason_detail=data.reason_detail,
                 rejected_material_types=data.rejected_material_types or None,
                 reviewer_admin_id=admin_id,
+                review_scope="info",
                 reviewed_at=now,
             )
             db.add(review)
@@ -710,6 +711,7 @@ class NispRegistrationService:
                 reason_code=data.reason_code,
                 reason_detail=data.reason_detail,
                 reviewer_admin_id=admin_id,
+                review_scope="info",
                 reviewed_at=now,
             )
             db.add(review)

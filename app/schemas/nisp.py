@@ -318,6 +318,7 @@ class NispReviewResponse(BaseModel):
     reason_detail: str | None
     rejected_material_types: list[str] | None
     reviewer_admin_id: int
+    review_scope: str = "info"
     reviewed_at: datetime
 
     model_config = {"from_attributes": True}
@@ -612,10 +613,15 @@ class NispRefundResponse(BaseModel):
     reason_detail: str | None
     amount_cents: int
     status: str
+    requested_scope: str = "info"
+    decided_scope: str | None = None
     requested_by_admin_id: int | None
     requested_at: datetime
     approved_by_admin_id: int | None
     approved_at: datetime | None
+    rejected_by_admin_id: int | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
     out_refund_no: str | None
     processing_at: datetime | None
     succeeded_at: datetime | None
@@ -628,6 +634,10 @@ class NispRefundResponse(BaseModel):
     product_label: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class NispRefundRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
 
 
 class NispRefundConfirmRequest(BaseModel):

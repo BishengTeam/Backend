@@ -988,7 +988,7 @@ class RensheRefundService:
             application_id=refund.application_id,
             version_id=(application.current_version_id if application else None),
             result=result,
-            summary=summary,
+            summary={**summary, "review_scope": "payment"},
         )
 
 

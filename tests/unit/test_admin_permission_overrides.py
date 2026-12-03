@@ -204,6 +204,13 @@ def test_cert_admin_keeps_readonly_orders_without_write() -> None:
     assert "order:manage" not in ROLE_PERMISSIONS["cert_admin"]
 
 
+def test_payment_review_does_not_expand_global_offline_aliases() -> None:
+    admin = _admin(permissions=["h3c:payment_review"])
+    effective = set(resolve_admin_permissions(admin))
+    assert "h3c:payment_review" in effective
+    assert not any(permission.startswith("offline:") for permission in effective)
+
+
 @pytest.mark.asyncio
 async def test_info_and_payment_review_grants_are_independent() -> None:
     reviewer = _admin(permissions=["renshe:info_review"])

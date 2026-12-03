@@ -364,10 +364,10 @@ async def list_refunds(
 @router.post(
     "/refunds/{refund_id}/decision",
     response_model=APIResponse[RensheRefundResponse],
-    summary="批准或驳回退款（仅超级管理员）",
+    summary="批准或驳回退款（流水审核）",
     description=(
-        "批准时固定商户退款单号并提交微信 V3；接口返回 processing 仅表示"
-        "微信已受理，最终成功由退款通知或主动查询确认。"
+        "需人社流水审核权限并完成管理员二次认证。银行转账退款批准后等待"
+        "线下退款登记；微信支付渠道已停用，不再发起新的微信退款。"
     ),
 )
 @limiter.limit("10/minute")

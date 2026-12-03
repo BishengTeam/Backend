@@ -94,6 +94,24 @@ async def test_two_admins_same_order_and_replay(context):
         assert (await db.get(Order, id)).transaction_id is None
 
 
+async def test_offline_commands_record_payment_review_scope(context):
+    order_id, user_id = await context.create()
+    await context.submit(order_id, user_id)
+    await context.service.decide(order_id, 101, confirmation(), "confirm")
+    async with context.db() as db:
+        audit = await db.scalar(
+            select(OfflinePaymentAudit)
+            .where(
+                OfflinePaymentAudit.order_id == order_id,
+                OfflinePaymentAudit.action == "admin.confirm",
+            )
+            .order_by(OfflinePaymentAudit.id.desc())
+            .limit(1)
+        )
+    assert audit is not None
+    assert audit.summary["review_scope"] == "payment"
+
+
 async def test_daily_money_uses_bank_day_not_creation_or_current_status(context, monkeypatch):
     from app.services import admin_order, admin_statistics
 

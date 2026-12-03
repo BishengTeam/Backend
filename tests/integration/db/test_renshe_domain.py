@@ -537,6 +537,17 @@ async def test_refund_success_is_atomic_idempotent_and_rebases_cleanup_on_postgr
         days=settings.RENSHE_CLEANUP_RETENTION_DAYS
     )
     assert plan.cleanup_due_at == cleanup.due_at
+    audit = await db_session.scalar(
+        select(RensheAuditLog)
+        .where(
+            RensheAuditLog.object_type == "refund",
+            RensheAuditLog.object_id == refund.id,
+        )
+        .order_by(RensheAuditLog.id.desc())
+        .limit(1)
+    )
+    assert audit is not None
+    assert audit.summary["review_scope"] == "payment"
 
 
 async def test_audit_query_filters_batch_and_appends_access_audit_on_postgresql(

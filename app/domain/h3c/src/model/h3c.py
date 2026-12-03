@@ -266,6 +266,12 @@ class H3cReview(Base, TimestampMixin):
     reviewer_admin_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("admin_user.id", ondelete="RESTRICT"), nullable=False
     )
+    review_scope: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="info",
+        server_default=text("'info'"),
+    )
     reviewed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -279,7 +285,8 @@ class H3cRefundRequest(Base, TimestampMixin):
             name="ck_h3c_refund_kind",
         ),
         CheckConstraint(
-            "status IN ('requested', 'approved', 'processing', 'succeeded', 'failed')",
+            "status IN ('requested', 'approved', 'processing', 'succeeded', "
+            "'failed', 'rejected')",
             name="ck_h3c_refund_status",
         ),
         CheckConstraint(
@@ -315,6 +322,13 @@ class H3cRefundRequest(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="requested"
     )
+    requested_scope: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="info",
+        server_default=text("'info'"),
+    )
+    decided_scope: Mapped[str | None] = mapped_column(String(16))
     requested_by_admin_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("admin_user.id")
     )
@@ -325,6 +339,11 @@ class H3cRefundRequest(Base, TimestampMixin):
         Integer, ForeignKey("admin_user.id")
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by_admin_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("admin_user.id")
+    )
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
     out_refund_no: Mapped[str | None] = mapped_column(String(64), unique=True)
     wechat_refund_id: Mapped[str | None] = mapped_column(
         String(64), unique=True

@@ -874,6 +874,70 @@ async def test_nisp_reject_without_refund_approval_waits_for_payment_review(cont
     assert refund.out_refund_no is None
 
 
+async def test_nisp_refund_reject_restores_correction_window(context):
+    from app.domain.nisp.src import NispCorrectionRequest, NispRegistration, NispReview
+    from app.domain.user.src.index import AdminSecurityAudit
+    from app.schemas.nisp import NispRejectRefundRequest
+
+    batch, admin_id = await seed(context)
+    user_id, payload = await applicant(context, batch)
+    reg = await NispRegistrationService().create_order(user_id, payload)
+    await NispRegistrationService().reject_and_refund(
+        admin_id=admin_id,
+        registration_id=reg.id,
+        data=NispRejectRefundRequest(
+            reason_code='review_rejected',
+            reason_detail='资料不符合报名要求',
+        ),
+        approve_refund=False,
+    )
+    async with context.factory() as db:
+        refund = await db.scalar(select(NispRefundRequest).where(
+            NispRefundRequest.registration_id == reg.id
+        ))
+        assert refund is not None
+        refund_id = refund.id
+
+    rejected = await NispRefundService().reject(
+        admin_id=admin_id,
+        refund_id=refund_id,
+        reason='银行凭证与订单不一致',
+    )
+    assert rejected.status == 'rejected'
+    assert rejected.decided_scope == 'payment'
+    assert rejected.rejection_reason == '银行凭证与订单不一致'
+
+    async with context.factory() as db:
+        refund = await db.get(NispRefundRequest, refund_id)
+        registration = await db.get(NispRegistration, reg.id)
+        review = await db.scalar(
+            select(NispReview)
+            .where(NispReview.registration_id == reg.id)
+            .order_by(NispReview.id.desc())
+            .limit(1)
+        )
+        correction = await db.scalar(select(NispCorrectionRequest).where(
+            NispCorrectionRequest.registration_id == reg.id,
+            NispCorrectionRequest.status == 'pending',
+        ))
+        audit = await db.scalar(
+            select(AdminSecurityAudit)
+            .where(AdminSecurityAudit.action == 'refund.rejected')
+            .order_by(AdminSecurityAudit.id.desc())
+            .limit(1)
+        )
+    assert refund is not None and refund.status == 'rejected'
+    assert refund.requested_scope == 'info'
+    assert review is not None and review.review_scope == 'info'
+    assert registration is not None
+    assert registration.status == 'rejected_awaiting_resubmission'
+    assert registration.resubmission_due_at is not None
+    assert registration.close_reason is None
+    assert correction is not None
+    assert audit is not None
+    assert audit.summary['review_scope'] == 'payment'
+
+
 async def test_last_seat_is_not_oversold(context):
     batch, _ = await seed(context, capacity=1)
     applicants = [await applicant(context, batch) for _ in range(2)]

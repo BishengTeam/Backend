@@ -69,14 +69,14 @@ def test_renshe_refund_decision_requires_payment_review_and_reauth() -> None:
     assert "require_reauthenticated_admin" in names
 
 
-def test_info_side_reject_never_requires_reauth() -> None:
+def test_info_side_reject_requires_reauth_but_not_payment_review() -> None:
     for method, path, permission in (
         ("POST", "/admin/cert-products/h3c/registrations/{registration_id}/reject", "h3c:info_review"),
         ("POST", "/admin/nisp/registrations/{registration_id}/reject", "nisp:info_review"),
     ):
         names, permissions = _dependencies(method, path)
         assert permission in permissions, path
-        assert "require_reauthenticated_admin" not in names, path
+        assert "require_reauthenticated_admin" in names, path
         # 信息审核员不得顺带拿到流水审核权限。
         assert not any(item.endswith(":payment_review") for item in permissions), path
 
@@ -90,6 +90,17 @@ def test_vendor_guards_are_not_shared_between_certifications() -> None:
     )
     assert "nisp:payment_review" not in h3c_permissions
     assert "h3c:payment_review" not in nisp_permissions
+
+
+def test_h3c_and_nisp_refund_reject_require_payment_review_and_reauth() -> None:
+    for path, permission in (
+        ("/admin/cert-products/h3c/refunds/{refund_id}/reject", "h3c:payment_review"),
+        ("/admin/nisp/refunds/{refund_id}/reject", "nisp:payment_review"),
+    ):
+        names, permissions = _dependencies("POST", path)
+        assert permission in permissions, path
+        assert "require_reauthenticated_admin" in names, path
+        assert not any(item.endswith(":info_review") for item in permissions), path
 
 
 @pytest.mark.asyncio

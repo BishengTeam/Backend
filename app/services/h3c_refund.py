@@ -6,13 +6,16 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.adapter.database import get_db_ctx
 from app.domain.h3c.src.index import (
     H3cBatchProduct,
+    H3cCorrectionRequest,
+    H3cExamBatch,
     H3cRefundRequest,
     H3cRegistration,
+    H3cReview,
 )
 from app.domain.plan.src.index import Plan
 from app.domain.order.src.index import (
@@ -37,6 +40,7 @@ from app.services.refund_recovery import (
     provider_refund_is_missing,
     refund_retry_delay,
 )
+from app.services.admin_security_audit import AdminSecurityAuditService
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +229,89 @@ class H3cRefundService:
             return await self._complete_zero_refund(refund_id)
         return await self._submit(prepared)
 
+    async def reject(
+        self,
+        *,
+        admin_id: int,
+        refund_id: int,
+        reason: str,
+    ) -> H3cRefundResponse:
+        """流水审核驳回退款申请：不退款，报名退回信息审核补正队列。"""
+
+        async with get_db_ctx() as db:
+            refund, _order, registration = await self._lock_refund_chain(
+                db, refund_id=refund_id
+            )
+            if refund.status != "requested":
+                raise ConflictException("仅待处理的 H3C 退款申请可以驳回")
+            if refund.request_kind != "review_failed":
+                raise ConflictException("该退款来源不支持驳回，请按订单异常流程处理")
+            now = self._now()
+            batch = await db.get(H3cExamBatch, registration.batch_id)
+            window_hours = batch.resubmission_window_hours if batch else 72
+            max_resubmissions = batch.max_resubmissions if batch else 2
+
+            refund.status = "rejected"
+            refund.decided_scope = "payment"
+            refund.rejected_by_admin_id = admin_id
+            refund.rejected_at = now
+            refund.rejection_reason = reason.strip()
+
+            if registration.resubmission_count >= max_resubmissions:
+                # 驳回即给考生一次重新补正的机会，否则会被超时任务立即再次转入退款。
+                registration.resubmission_count = max(0, max_resubmissions - 1)
+            registration.status = "rejected_awaiting_resubmission"
+            registration.resubmission_due_at = now + timedelta(hours=window_hours)
+            registration.closed_at = None
+            registration.close_reason = None
+
+            await db.execute(
+                update(H3cCorrectionRequest)
+                .where(
+                    H3cCorrectionRequest.registration_id == registration.id,
+                    H3cCorrectionRequest.status == "pending",
+                )
+                .values(status="expired")
+            )
+            latest_review = await db.scalar(
+                select(H3cReview)
+                .where(H3cReview.registration_id == registration.id)
+                .order_by(H3cReview.id.desc())
+                .limit(1)
+            )
+            materials = list(
+                getattr(latest_review, "rejected_material_types", None) or []
+            )
+            db.add(
+                H3cCorrectionRequest(
+                    registration_id=registration.id,
+                    review_id=latest_review.id if latest_review else None,
+                    allowed_fields=[],
+                    allowed_material_types=materials or None,
+                    reason_code="refund_rejected",
+                    reason_detail=reason.strip(),
+                    due_at=registration.resubmission_due_at,
+                    status="pending",
+                    created_by_admin_id=admin_id,
+                )
+            )
+            AdminSecurityAuditService.append(
+                db,
+                action="refund.rejected",
+                result="succeeded",
+                actor_admin_id=admin_id,
+                summary={
+                    "review_scope": "payment",
+                    "refund_id": refund.id,
+                    "registration_id": registration.id,
+                    "order_id": refund.order_id,
+                    "reason": reason.strip(),
+                },
+            )
+            await db.commit()
+            await db.refresh(refund)
+            return self._response(refund)
+
     async def _prepare(
         self,
         *,
@@ -251,6 +338,7 @@ class H3cRefundService:
                 refund.status = "approved"
                 refund.approved_by_admin_id = admin_id
                 refund.approved_at = datetime.now(timezone.utc)
+                refund.decided_scope = "payment"
                 refund.last_error = None
                 await db.commit()
                 return self._response(refund)
@@ -264,6 +352,7 @@ class H3cRefundService:
             refund.status = "approved"
             refund.approved_by_admin_id = admin_id
             refund.approved_at = self._now()
+            refund.decided_scope = "payment"
             refund.last_error = None
             if refund.requested_by_admin_id is None:
                 refund.requested_by_admin_id = admin_id
@@ -285,6 +374,7 @@ class H3cRefundService:
                 raise NotFoundException("H3C 退款关联记录")
             now = self._now()
             refund.status = "succeeded"
+            refund.decided_scope = "payment"
             refund.succeeded_at = now
             if order.status in {"paid", "completed"}:
                 apply_order_status_transition(order, "refunded")
