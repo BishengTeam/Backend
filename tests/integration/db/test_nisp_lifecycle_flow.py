@@ -30,6 +30,7 @@ from app.schemas.nisp import (
     NispResubmitRequest,
 )
 from app.services.nisp_admin import NispAdminService
+from app.services.certification_journey import user_journey
 from app.services.nisp_registration import NispRegistrationService
 from app.services.nisp_refund import NispRefundService
 from app.services.nisp_lifecycle import occupied_count
@@ -465,7 +466,7 @@ async def test_nisp_full_batch_create_publish_and_edit_flow(context):
         )
 
 
-async def test_nisp_reschedule_preview_confirmation_and_audit(context):
+async def test_nisp_reschedule_preview_confirmation_and_audit(context, monkeypatch):
     batch, admin_id = await seed(context, price=100)
     now = datetime.now(timezone.utc)
     service = NispAdminService()
@@ -504,7 +505,7 @@ async def test_nisp_reschedule_preview_confirmation_and_audit(context):
         )
         db.add(order)
         await db.flush()
-        db.add(NispRegistration(
+        registration = NispRegistration(
             batch_id=batch.id,
             plan_id=batch.plan_id,
             user_id=user.id,
@@ -513,8 +514,16 @@ async def test_nisp_reschedule_preview_confirmation_and_audit(context):
             level='1',
             status='approved',
             candidate_idcard=f'{user.id:018d}',
-            candidate_snapshot={'name': '改期考生'},
-        ))
+            candidate_snapshot={
+                'name': '改期考生',
+                'exam_date': first.exam_date.isoformat(),
+                'exam_location': first.exam_location,
+            },
+        )
+        db.add(registration)
+        await db.flush()
+        registration_id = registration.id
+        user_id = user.id
         await db.commit()
 
     impact = await service.reschedule_preview(batch.id)
@@ -539,6 +548,28 @@ async def test_nisp_reschedule_preview_confirmation_and_audit(context):
         admin_id=admin_id,
     )
     assert confirmed.exam_date is not None
+
+    detail = await NispRegistrationService().get_registration(
+        user_id, registration_id
+    )
+    assert detail.candidate_snapshot['exam_date'] == first.exam_date.isoformat()
+    assert detail.candidate_snapshot['exam_location'] == first.exam_location
+    assert detail.latest_exam_date == confirmed.exam_date
+    assert detail.latest_exam_location == confirmed.exam_location
+
+    @asynccontextmanager
+    async def journey_db():
+        async with context.factory() as db:
+            yield db
+
+    monkeypatch.setattr(
+        'app.services.certification_journey.get_db_ctx', journey_db
+    )
+    journey = await user_journey('nisp', registration_id, user_id)
+    assert journey['registered_exam_date'] == first.exam_date.isoformat()
+    assert journey['registered_exam_location'] == first.exam_location
+    assert journey['latest_exam_date'] == confirmed.exam_date.isoformat()
+    assert journey['latest_exam_location'] == confirmed.exam_location
 
     with pytest.raises(BusinessException, match='必须晚于当前时间'):
         await service.reschedule_batch(

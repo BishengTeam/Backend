@@ -1024,6 +1024,10 @@ class NispRegistrationService:
                 else None
             ),
             candidate_snapshot=registration.candidate_snapshot,
+            latest_exam_date=getattr(plan, "exam_date", None) if plan else None,
+            latest_exam_location=(
+                getattr(plan, "exam_location", None) if plan else None
+            ),
             order_status=order.status if order else "",
             price_cents=order.price if order else 0,
             out_trade_no=order.out_trade_no if order else None,

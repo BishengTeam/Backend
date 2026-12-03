@@ -276,6 +276,8 @@ class NispRegistrationResponse(BaseModel):
     consultation_group: ConsultationGroupUserResponse | None = None
     active_refund: "NispRegistrationRefundSummary | None" = None
     candidate_snapshot: dict
+    latest_exam_date: datetime | None = None
+    latest_exam_location: str | None = None
     order_status: str
     price_cents: int
     out_trade_no: str | None
