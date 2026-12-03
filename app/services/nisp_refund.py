@@ -210,25 +210,41 @@ class NispRefundService:
         """流水审核驳回退款申请：不退款，报名退回信息审核补正队列。"""
 
         async with get_db_ctx() as db:
-            refund, _order, registration = await self._lock_refund_chain(
+            refund, order, registration = await self._lock_refund_chain(
                 db, refund_id
             )
             if refund.status != "requested":
                 raise ConflictException("仅待处理的 NISP 退款申请可以驳回")
             if refund.request_kind != "review_failed":
                 raise ConflictException("该退款来源不支持驳回，请按订单异常流程处理")
+            if order is None or order.status not in {"paid", "completed"}:
+                raise ConflictException("订单已退款或关闭，不能驳回退款")
+            if registration.status not in {
+                "pending_refund_confirmation",
+                "refund_processing",
+            }:
+                raise ConflictException("报名当前状态不允许驳回退款")
+            if (
+                registration.order_id != order.id
+                or registration.user_id != refund.user_id
+                or order.user_id != refund.user_id
+            ):
+                raise ConflictException("退款、订单和报名关联不一致")
             now = _now()
             batch = await db.get(NispExamBatch, registration.batch_id)
             window_hours = batch.resubmission_window_hours if batch else 72
             max_resubmissions = batch.max_resubmissions if batch else 2
 
+            status_before = registration.status
+            count_before = registration.resubmission_count
             refund.status = "rejected"
             refund.decided_scope = "payment"
             refund.rejected_by_admin_id = admin_id
             refund.rejected_at = now
             refund.rejection_reason = reason.strip()
 
-            if registration.resubmission_count >= max_resubmissions:
+            extra_resubmission = count_before >= max_resubmissions
+            if extra_resubmission:
                 registration.resubmission_count = max(0, max_resubmissions - 1)
             registration.status = "rejected_awaiting_resubmission"
             registration.resubmission_due_at = now + timedelta(hours=window_hours)
@@ -275,6 +291,11 @@ class NispRefundService:
                     "refund_id": refund.id,
                     "registration_id": registration.id,
                     "order_id": refund.order_id,
+                    "from_status": status_before,
+                    "to_status": registration.status,
+                    "resubmission_count_before": count_before,
+                    "resubmission_count_after": registration.resubmission_count,
+                    "extra_resubmission_granted": extra_resubmission,
                     "reason": reason.strip(),
                 },
             )

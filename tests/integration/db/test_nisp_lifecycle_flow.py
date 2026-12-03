@@ -938,6 +938,123 @@ async def test_nisp_refund_reject_restores_correction_window(context):
     assert audit.summary['review_scope'] == 'payment'
 
 
+async def test_nisp_refund_reject_cannot_revive_closed_states(context):
+    from app.domain.nisp.src import NispRegistration
+    from app.port.exceptions import ConflictException
+    from app.schemas.nisp import NispRejectRefundRequest
+
+    batch, admin_id = await seed(context)
+    user_id, payload = await applicant(context, batch)
+    reg = await NispRegistrationService().create_order(user_id, payload)
+    await NispRegistrationService().reject_and_refund(
+        admin_id=admin_id,
+        registration_id=reg.id,
+        data=NispRejectRefundRequest(
+            reason_code='review_rejected',
+            reason_detail='资料不符合报名要求',
+        ),
+        approve_refund=False,
+    )
+    async with context.factory() as db:
+        refund = await db.scalar(select(NispRefundRequest).where(
+            NispRefundRequest.registration_id == reg.id
+        ))
+        registration = await db.get(NispRegistration, reg.id)
+        order = await db.get(Order, reg.order_id)
+        assert refund is not None and registration is not None and order is not None
+        refund_id = refund.id
+
+        registration.status = 'refunded_closed'
+        await db.commit()
+        with pytest.raises(ConflictException, match='报名当前状态'):
+            await NispRefundService().reject(
+                admin_id=admin_id,
+                refund_id=refund_id,
+                reason='不应复活已退款报名',
+            )
+
+        registration.status = 'pending_refund_confirmation'
+        order.status = 'refunded'
+        await db.commit()
+        with pytest.raises(ConflictException, match='订单已退款或关闭'):
+            await NispRefundService().reject(
+                admin_id=admin_id,
+                refund_id=refund_id,
+                reason='不应复活已退款订单',
+            )
+
+    async with context.factory() as db:
+        refund = await db.get(NispRefundRequest, refund_id)
+        registration = await db.get(NispRegistration, reg.id)
+    assert refund is not None and refund.status == 'requested'
+    assert registration is not None and registration.status == 'pending_refund_confirmation'
+
+
+async def test_nisp_refund_reject_blocks_inconsistent_user_chain(context):
+    from app.domain.nisp.src import NispRegistration
+    from app.domain.user.src.index import AdminSecurityAudit, User
+    from app.port.exceptions import ConflictException
+    from app.schemas.nisp import NispRejectRefundRequest
+
+    batch, admin_id = await seed(context)
+    user_id, payload = await applicant(context, batch)
+    reg = await NispRegistrationService().create_order(user_id, payload)
+    await NispRegistrationService().reject_and_refund(
+        admin_id=admin_id,
+        registration_id=reg.id,
+        data=NispRejectRefundRequest(
+            reason_code='review_rejected',
+            reason_detail='资料不符合报名要求',
+        ),
+        approve_refund=False,
+    )
+    async with context.factory() as db:
+        refund = await db.scalar(select(NispRefundRequest).where(
+            NispRefundRequest.registration_id == reg.id
+        ))
+        assert refund is not None
+        refund_id = refund.id
+        other_user = User(openid=f"nisp_other_{uuid4().hex}")
+        db.add(other_user)
+        await db.flush()
+        refund.user_id = other_user.id
+        await db.commit()
+        audits_before = len(
+            (
+                await db.scalars(
+                    select(AdminSecurityAudit).where(
+                        AdminSecurityAudit.actor_admin_id == admin_id,
+                        AdminSecurityAudit.action == 'refund.rejected',
+                    )
+                )
+            ).all()
+        )
+
+    with pytest.raises(ConflictException, match='关联不一致'):
+        await NispRefundService().reject(
+            admin_id=admin_id,
+            refund_id=refund_id,
+            reason='链路不一致不得驳回',
+        )
+
+    async with context.factory() as db:
+        refund = await db.get(NispRefundRequest, refund_id)
+        registration = await db.get(NispRegistration, reg.id)
+        audits_after = len(
+            (
+                await db.scalars(
+                    select(AdminSecurityAudit).where(
+                        AdminSecurityAudit.actor_admin_id == admin_id,
+                        AdminSecurityAudit.action == 'refund.rejected',
+                    )
+                )
+            ).all()
+        )
+    assert refund is not None and refund.status == 'requested'
+    assert registration is not None and registration.status == 'pending_refund_confirmation'
+    assert audits_after == audits_before
+
+
 async def test_last_seat_is_not_oversold(context):
     batch, _ = await seed(context, capacity=1)
     applicants = [await applicant(context, batch) for _ in range(2)]
