@@ -622,6 +622,73 @@ async def test_audit_query_filters_batch_and_appends_access_audit_on_postgresql(
     assert access_count == 1
 
 
+async def test_audit_query_filters_by_review_scope(db_session, monkeypatch) -> None:
+    suffix = uuid4().hex[:10]
+    admin_id = 910000 + int(suffix[:3], 16) % 1000
+    info_event = RensheAuditLog(
+        actor_type="admin",
+        actor_id=admin_id,
+        action="review.initial.approved",
+        object_type="review",
+        object_id=1,
+        result="succeeded",
+        summary={"review_scope": "info"},
+    )
+    payment_event = RensheAuditLog(
+        actor_type="admin",
+        actor_id=admin_id,
+        action="refund.approved",
+        object_type="refund",
+        object_id=2,
+        result="succeeded",
+        summary={"review_scope": "payment"},
+    )
+    db_session.add_all([info_event, payment_event])
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def current_transaction():
+        yield db_session
+
+    monkeypatch.setattr(
+        "app.services.renshe_audit.get_db_ctx",
+        current_transaction,
+    )
+    service = RensheAuditQueryService()
+
+    info_page = await service.list_logs(
+        admin_id=admin_id,
+        ip_address=None,
+        plan_id=None,
+        application_id=None,
+        actor_admin_id=admin_id,
+        action=None,
+        result=None,
+        started_at=None,
+        ended_at=None,
+        page=1,
+        page_size=20,
+        scopes={"info"},
+    )
+    assert [row.action for row in info_page.items] == ["review.initial.approved"]
+
+    payment_page = await service.list_logs(
+        admin_id=admin_id,
+        ip_address=None,
+        plan_id=None,
+        application_id=None,
+        actor_admin_id=admin_id,
+        action=None,
+        result=None,
+        started_at=None,
+        ended_at=None,
+        page=1,
+        page_size=20,
+        scopes={"payment"},
+    )
+    assert [row.action for row in payment_page.items] == ["refund.approved"]
+
+
 def refund_id_suffix(value: str) -> str:
     """Return a deterministic legal merchant suffix for integration fixtures."""
 

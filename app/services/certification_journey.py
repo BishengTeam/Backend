@@ -454,6 +454,58 @@ async def user_journey(vendor, registration_id, user_id):
         offline = await db.scalar(select(OfflinePayment).where(OfflinePayment.order_id == order.id))
         submission = await db.scalar(select(OfflinePaymentSubmission).where(OfflinePaymentSubmission.order_id == order.id).order_by(OfflinePaymentSubmission.version.desc()).limit(1))
         refund_approved = await db.scalar(select(OfflinePaymentAudit.id).where(OfflinePaymentAudit.order_id == order.id, OfflinePaymentAudit.action == "admin.generic_refund_approved").limit(1))
+        refund_info = None
+        if vendor == "h3c":
+            from app.domain.h3c.src.index import H3cRefundRequest
+
+            refund = await db.scalar(
+                select(H3cRefundRequest)
+                .where(H3cRefundRequest.registration_id == registration_id)
+                .order_by(H3cRefundRequest.id.desc())
+                .limit(1)
+            )
+            if refund is not None:
+                refund_info = {
+                    "status": refund.status,
+                    "requested_at": refund.requested_at,
+                    "approved_at": refund.approved_at,
+                    "due_at": None,
+                    "rejection_reason": refund.rejection_reason,
+                }
+        elif vendor == "nisp":
+            from app.domain.nisp.src import NispRefundRequest
+
+            refund = await db.scalar(
+                select(NispRefundRequest)
+                .where(NispRefundRequest.registration_id == registration_id)
+                .order_by(NispRefundRequest.id.desc())
+                .limit(1)
+            )
+            if refund is not None:
+                refund_info = {
+                    "status": refund.status,
+                    "requested_at": refund.requested_at,
+                    "approved_at": refund.approved_at,
+                    "due_at": None,
+                    "rejection_reason": refund.rejection_reason,
+                }
+        elif vendor == "renshe":
+            from app.domain.renshe.src.index import RensheRefundRequest
+
+            refund = await db.scalar(
+                select(RensheRefundRequest)
+                .where(RensheRefundRequest.application_id == registration_id)
+                .order_by(RensheRefundRequest.id.desc())
+                .limit(1)
+            )
+            if refund is not None:
+                refund_info = {
+                    "status": refund.status,
+                    "requested_at": refund.requested_at,
+                    "approved_at": refund.decided_at,
+                    "due_at": refund.due_at,
+                    "rejection_reason": refund.rejection_reason,
+                }
         state = progress_state(status, vendor=vendor, order_status=order.status, offline_status=order.offline_status, payment_channel=order.payment_channel, frozen=bool(getattr(record, "frozen_at", None) or (refund_approved and order.status in {"paid", "completed"})))
         general, supplement = await content_record(db, vendor), await content_record(db, vendor, plan.id)
         contacts = {}
@@ -566,5 +618,6 @@ async def user_journey(vendor, registration_id, user_id):
             "latest_exam_location": latest_exam_location,
             "order_id": order.id, "subject": product.chinese_name if product else plan.project_name or plan.product_type, "batch_name": plan.name,
             "stages": journey_stages(vendor), "progress": state,
+            "refund": refund_info,
             "reason": reason, "apply_end": plan.apply_end, "proof_due_at": due, "correction_due_at": correction_due,
             "events": events, "contact": contacts, "consultation_group": group, "group_message": "咨询群按核账及批次有效期开放；暂不可查看时可联系管理员。"})

@@ -23,11 +23,23 @@ from app.domain.renshe.src.index import (
 )
 from app.schemas.common import PaginatedData
 from app.schemas.renshe import RensheAuditLogResponse
+from app.policy.permissions import admin_has_permission
 from app.port.exceptions import BusinessException
 from app.utils.audit import sanitize_audit_summary
 
 
 logger = logging.getLogger(__name__)
+
+PAYMENT_AUDIT_PREFIXES = ("refund.", "payment.")
+
+
+def audit_scopes_for_admin(admin) -> set[str]:
+    scopes: set[str] = set()
+    if admin.role == "super_admin" or admin_has_permission(admin, "renshe:info_review"):
+        scopes.add("info")
+    if admin.role == "super_admin" or admin_has_permission(admin, "renshe:payment_review"):
+        scopes.add("payment")
+    return scopes
 
 
 async def record_best_effort_audit(
@@ -97,6 +109,7 @@ class RensheAuditQueryService:
         ended_at: datetime | None,
         page: int,
         page_size: int,
+        scopes: set[str] | None = None,
     ) -> PaginatedData[RensheAuditLogResponse]:
         if any(value is not None and value.tzinfo is None for value in (started_at, ended_at)):
             raise BusinessException("审计查询时间必须包含时区")
@@ -123,6 +136,16 @@ class RensheAuditQueryService:
             filters.append(RensheAuditLog.created_at >= started_at)
         if ended_at is not None:
             filters.append(RensheAuditLog.created_at <= ended_at)
+        if scopes is not None and len(scopes) == 1:
+            payment_actions = or_(
+                *(
+                    RensheAuditLog.action.startswith(prefix)
+                    for prefix in PAYMENT_AUDIT_PREFIXES
+                )
+            )
+            filters.append(
+                payment_actions if "payment" in scopes else ~payment_actions
+            )
 
         query_summary = {
             "plan_id": plan_id,
@@ -134,6 +157,7 @@ class RensheAuditQueryService:
             "has_ended_at": ended_at is not None,
             "page": page,
             "page_size": page_size,
+            "review_scopes": sorted(scopes) if scopes is not None else None,
         }
         try:
             async with get_db_ctx() as db:

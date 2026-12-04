@@ -938,6 +938,36 @@ async def test_nisp_refund_reject_restores_correction_window(context):
     assert audit.summary['review_scope'] == 'payment'
 
 
+async def test_nisp_journey_exposes_pending_refund(context, monkeypatch):
+    from app.schemas.nisp import NispRejectRefundRequest
+
+    batch, admin_id = await seed(context)
+    user_id, payload = await applicant(context, batch)
+    reg = await NispRegistrationService().create_order(user_id, payload)
+    await NispRegistrationService().reject_and_refund(
+        admin_id=admin_id,
+        registration_id=reg.id,
+        data=NispRejectRefundRequest(
+            reason_code='review_rejected',
+            reason_detail='资料不符合报名要求',
+        ),
+        approve_refund=False,
+    )
+
+    @asynccontextmanager
+    async def journey_db():
+        async with context.factory() as db:
+            yield db
+
+    monkeypatch.setattr(
+        'app.services.certification_journey.get_db_ctx', journey_db
+    )
+    journey = await user_journey('nisp', reg.id, user_id)
+    assert journey['refund'] is not None
+    assert journey['refund']['status'] == 'requested'
+    assert journey['refund']['requested_at'] is not None
+
+
 async def test_nisp_refund_reject_cannot_revive_closed_states(context):
     from app.domain.nisp.src import NispRegistration
     from app.port.exceptions import ConflictException

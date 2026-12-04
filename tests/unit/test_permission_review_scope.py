@@ -41,3 +41,15 @@ def test_vendor_grants_do_not_cross_vendors():
         require_info_review(h3c_reviewer, "nisp")
     with pytest.raises(ForbiddenException):
         require_info_review(h3c_reviewer, "renshe")
+
+
+def test_renshe_audit_scopes_follow_independent_grants():
+    from app.services.renshe_audit import audit_scopes_for_admin
+
+    assert audit_scopes_for_admin(_admin(permissions=["renshe:info_review"])) == {"info"}
+    assert audit_scopes_for_admin(_admin(permissions=["renshe:payment_review"])) == {"payment"}
+    assert audit_scopes_for_admin(
+        _admin(permissions=["renshe:info_review", "renshe:payment_review"])
+    ) == {"info", "payment"}
+    super_admin = SimpleNamespace(role="super_admin", permissions=None)
+    assert audit_scopes_for_admin(super_admin) == {"info", "payment"}

@@ -559,7 +559,10 @@ async def list_audit_logs(
         require_any_permission("renshe:info_review", "renshe:payment_review")
     ),
 ) -> APIResponse[PaginatedData[RensheAuditLogResponse]]:
-    from app.services.renshe_audit import RensheAuditQueryService
+    from app.services.renshe_audit import (
+        RensheAuditQueryService,
+        audit_scopes_for_admin,
+    )
 
     rows = await RensheAuditQueryService().list_logs(
         admin_id=admin.id,
@@ -573,6 +576,7 @@ async def list_audit_logs(
         ended_at=ended_at,
         page=page,
         page_size=page_size,
+        scopes=audit_scopes_for_admin(admin),
     )
     return success(data=rows)
 
