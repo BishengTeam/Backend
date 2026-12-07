@@ -63,7 +63,7 @@ def assert_cancellable(order):
 
 class OfflinePaymentService:
     @staticmethod
-    async def initialize(db, order, plan=None):
+    async def initialize(db, order, plan=None, *, account_override: dict | None = None):
         if order.price == 0:
             order.payment_channel = "free"
             return
@@ -74,7 +74,15 @@ class OfflinePaymentService:
         config = await db.get(OfflinePaymentSettings, 1)
         if config is None:
             raise BusinessException("暂未配置银行收款账户，请联系管理员")
-        bank_settings = SettingsInput.model_validate({**config.data, "version": config.version})
+        # 批次级收款账户（如换证中心）只覆盖账户四要素；联系方式、时限等
+        # 仍沿用全局配置，避免每个批次重复维护。
+        settings_data = dict(config.data)
+        if account_override:
+            for key in ("account_name", "bank_name", "account_number", "transfer_note"):
+                value = account_override.get(key)
+                if value:
+                    settings_data[key] = value
+        bank_settings = SettingsInput.model_validate({**settings_data, "version": config.version})
         snapshot = bank_settings.model_dump(exclude={"version"})
         if plan is None and order.plan_id:
             plan = await db.get(Plan, order.plan_id)

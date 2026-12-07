@@ -1,0 +1,98 @@
+"""换证中心请求/响应模型。"""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^1[3-9]\d{9}$")]
+PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+BATCH_STATUSES = ("draft", "open", "closed")
+
+AccountText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+class BankAccountInput(BaseModel):
+    """换证批次自定义收款账户；缺省字段沿用全局配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_name: AccountText
+    bank_name: AccountText
+    account_number: Annotated[
+        str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{8,40}$")
+    ]
+    transfer_note: str | None = Field(None, max_length=500)
+
+
+class BatchCreateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    direction_code: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)
+    ] = "SCSA-T"
+    pass_score: int = Field(600, ge=0, le=5000)
+    fee_cents: int = Field(0, ge=0, le=100_000_000)
+    notice: str | None = Field(None, max_length=5000)
+    wechat_id: str | None = Field(None, max_length=64)
+    qr_image_url: str | None = Field(None, max_length=512)
+    bank_account: BankAccountInput | None = None
+    open_at: datetime | None = None
+    close_at: datetime | None = None
+    status: Literal["draft", "open", "closed"] = "draft"
+
+    @field_validator("close_at")
+    @classmethod
+    def _check_window(cls, value, info):
+        start = info.data.get("open_at")
+        if value and start and value <= start:
+            raise ValueError("关闭时间必须晚于开放时间")
+        return value
+
+    @field_validator("qr_image_url")
+    @classmethod
+    def _check_qr(cls, value):
+        if value and not value.startswith("/api/media/"):
+            raise ValueError("二维码必须来自本站上传接口")
+        return value
+
+
+class BatchUpdateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ] | None = None
+    direction_code: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)
+    ] | None = None
+    pass_score: int | None = Field(None, ge=0, le=5000)
+    fee_cents: int | None = Field(None, ge=0, le=100_000_000)
+    notice: str | None = Field(None, max_length=5000)
+    wechat_id: str | None = Field(None, max_length=64)
+    qr_image_url: str | None = Field(None, max_length=512)
+    bank_account: BankAccountInput | None = None
+    open_at: datetime | None = None
+    close_at: datetime | None = None
+    status: Literal["draft", "open", "closed"] | None = None
+
+    @field_validator("qr_image_url")
+    @classmethod
+    def _check_qr(cls, value):
+        if value and not value.startswith("/api/media/"):
+            raise ValueError("二维码必须来自本站上传接口")
+        return value
+
+
+class QueryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: int = Field(..., ge=1)
+    name: PersonName
+    phone: Phone
+
+
+class OrderInput(QueryInput):
+    """建单入参与查询一致：服务端会重新比对名单，不信任前端结果。"""

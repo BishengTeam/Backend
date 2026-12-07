@@ -99,6 +99,12 @@ def payment_user_key(request: Request) -> str:
     return _authenticated_user_key(request, "payment")
 
 
+def cert_exchange_user_key(request: Request) -> str:
+    """换证查询按登录用户限流，避免 NAT 后的正常用户互相拖累。"""
+
+    return _authenticated_user_key(request, "cert_exchange")
+
+
 class ResilientLimiter(Limiter):
     """Use a local safety bucket when the distributed store is unavailable.
 
@@ -164,4 +170,10 @@ limiter = ResilientLimiter(
 )
 
 
-__all__ = ["limiter", "payment_user_key", "quiz_admin_key", "quiz_user_key"]
+__all__ = [
+    "cert_exchange_user_key",
+    "limiter",
+    "payment_user_key",
+    "quiz_admin_key",
+    "quiz_user_key",
+]
