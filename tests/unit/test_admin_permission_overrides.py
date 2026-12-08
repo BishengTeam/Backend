@@ -145,7 +145,7 @@ def test_catalog_is_coarse_and_expansion_targets_are_valid() -> None:
         for group in PERMISSION_CATALOG
         for permission, _label in group["permissions"]  # type: ignore[misc]
     ]
-    assert len(catalog_keys) == 20
+    assert len(catalog_keys) == 21
     assert {
         "h3c:info_review",
         "h3c:payment_review",

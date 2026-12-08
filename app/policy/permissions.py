@@ -125,6 +125,11 @@ PERMISSION_GRANTS: dict[str, tuple[str, ...]] = {
         "job:list",
         "job:write",
     ),
+    # 证书置换独立于深信服认证：新增认证置换时只需给管理员勾这一项。
+    "cert_exchange:manage": (
+        "cert_exchange:read",
+        "cert_exchange:write",
+    ),
     "points:manage": ("points:manage",),
     # 内部只读 grant：不进入后台勾选目录，仅供「运营管理员」等预设使用。
     "course:view": ("course:read",),
@@ -265,6 +270,13 @@ PERMISSION_CATALOG: list[dict[str, object]] = [
         "label": "赛事与活动",
         "permissions": [
             ("competition:manage", "赛事与活动管理"),
+        ],
+    },
+    {
+        "key": "cert_exchange",
+        "label": "证书置换",
+        "permissions": [
+            ("cert_exchange:manage", "证书置换管理"),
         ],
     },
     {
