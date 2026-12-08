@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from uuid import uuid4
+import csv
+import io
 import os
 
 import pytest
@@ -43,7 +45,11 @@ async def test_review_summary_and_combined_filters(db_session, monkeypatch):
     identity_pending = User(openid=f"review-identity-{openid_suffix}", phone="13800000002")
     approved = User(openid=f"review-approved-{openid_suffix}", phone="13800000003")
     rejected = User(openid=f"review-rejected-{openid_suffix}", phone="13800000004")
-    db_session.add_all([both_pending, identity_pending, approved, rejected])
+    identity_only = User(openid=f"review-identity-only-{openid_suffix}", phone="13800000005")
+    student_only = User(openid=f"review-student-only-{openid_suffix}", phone="13800000006")
+    db_session.add_all([
+        both_pending, identity_pending, approved, rejected, identity_only, student_only,
+    ])
     await db_session.flush()
 
     def realname(user_id: int, status: str, updated_at: datetime) -> UserRealname:
@@ -76,6 +82,10 @@ async def test_review_summary_and_combined_filters(db_session, monkeypatch):
         student(approved.id, "verified", now.replace(minute=3)),
         realname(rejected.id, "verified", now.replace(minute=4)),
         student(rejected.id, "rejected", now.replace(minute=4)),
+        # 只做了实名、从未提交学生资料：学生项为空不应把「已通过」过滤掉
+        realname(identity_only.id, "verified", now.replace(minute=5)),
+        # 只有学生资料通过、没有实名记录：任一项通过同样算「已通过」
+        student(student_only.id, "verified", now.replace(minute=5)),
     ])
     await db_session.flush()
 
@@ -110,8 +120,20 @@ async def test_review_summary_and_combined_filters(db_session, monkeypatch):
     approved_rows = await service.list_users(
         AdminUserFilter(review_status="approved"), 1, 100
     )
-    assert approved.id in {item.id for item in approved_rows.items}
-    assert both_pending.id not in {item.id for item in approved_rows.items}
+    approved_ids = {item.id for item in approved_rows.items}
+    assert {approved.id, identity_only.id, student_only.id}.issubset(approved_ids)
+    assert both_pending.id not in approved_ids
+
+    # 导出与列表必须共用同一口径：实名单通过的也必须能被导出
+    exported = await service.export_users(
+        AdminUserFilter(review_status="approved")
+    )
+    exported_ids = {
+        int(row["ID"]) for row in csv.DictReader(io.StringIO(exported))
+    }
+    assert identity_only.id in exported_ids
+    assert student_only.id in exported_ids
+    assert both_pending.id not in exported_ids
 
     rejected_rows = await service.list_users(
         AdminUserFilter(review_status="rejected"), 1, 100

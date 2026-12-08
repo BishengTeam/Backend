@@ -62,7 +62,7 @@ async def list_users(
     student_status: str | None = Query(None, description="按学生状态筛选：pending / verified / rejected"),
     review_status: str | None = Query(
         None,
-        description="组合审核筛选：pending=任一待审；approved=均通过；rejected=任一驳回",
+        description="组合审核筛选：pending=任一待审；approved=任一通过；rejected=任一驳回",
     ),
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(20, ge=1, le=2000, description="每页数量"),

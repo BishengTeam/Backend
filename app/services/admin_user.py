@@ -1,7 +1,7 @@
 """管理端用户服务"""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import delete, func, or_, select
 
 from app.adapter.database import get_db_ctx
 from app.port.exceptions import ConflictException, NotFoundException, ValidationException
@@ -107,8 +107,10 @@ class AdminUserService:
                         )
                     )
                 elif filters.review_status == "approved":
+                    # 任一项审核通过即算「已通过」，与「已驳回=任一驳回」对称：
+                    # 只做实名、没有学生资料的用户不能因为学生项为空被排除。
                     base = base.where(
-                        and_(
+                        or_(
                             UserRealname.status == "verified",
                             UserStudent.status == "verified",
                         )
@@ -256,7 +258,7 @@ class AdminUserService:
                     )
                 elif filters.review_status == "approved":
                     base = base.where(
-                        and_(
+                        or_(
                             UserRealname.status == "verified",
                             UserStudent.status == "verified",
                         )
