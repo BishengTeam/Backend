@@ -1,5 +1,6 @@
 """换证中心请求/响应模型。"""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -11,6 +12,43 @@ PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 BATCH_STATUSES = ("draft", "open", "closed")
 
 AccountText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+_QQ_RE = re.compile(r"^[1-9]\d{4,11}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_CONTACT_PHONE_RE = re.compile(r"^[0-9+\-() ]{5,32}$")
+
+
+def check_qq(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if not _QQ_RE.fullmatch(text):
+        raise ValueError("QQ 号应为 5~12 位数字")
+    return text
+
+
+def check_email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if not _EMAIL_RE.fullmatch(text):
+        raise ValueError("邮箱格式不正确")
+    return text
+
+
+def check_contact_phone(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if not _CONTACT_PHONE_RE.fullmatch(text):
+        raise ValueError("联系电话只能包含数字、空格、+、-、括号")
+    return text
 
 
 class BankAccountInput(BaseModel):
@@ -40,6 +78,9 @@ class BatchCreateInput(BaseModel):
     fee_cents: int = Field(0, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)
     wechat_id: str | None = Field(None, max_length=64)
+    contact_qq: str | None = Field(None, max_length=32)
+    contact_phone: str | None = Field(None, max_length=32)
+    contact_email: str | None = Field(None, max_length=128)
     qr_image_url: str | None = Field(None, max_length=512)
     bank_account: BankAccountInput | None = None
     open_at: datetime | None = None
@@ -53,6 +94,21 @@ class BatchCreateInput(BaseModel):
         if value and start and value <= start:
             raise ValueError("关闭时间必须晚于开放时间")
         return value
+
+    @field_validator("contact_qq")
+    @classmethod
+    def _check_qq(cls, value):
+        return check_qq(value)
+
+    @field_validator("contact_phone")
+    @classmethod
+    def _check_phone(cls, value):
+        return check_contact_phone(value)
+
+    @field_validator("contact_email")
+    @classmethod
+    def _check_email(cls, value):
+        return check_email(value)
 
     @field_validator("qr_image_url")
     @classmethod
@@ -76,11 +132,29 @@ class BatchUpdateInput(BaseModel):
     fee_cents: int | None = Field(None, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)
     wechat_id: str | None = Field(None, max_length=64)
+    contact_qq: str | None = Field(None, max_length=32)
+    contact_phone: str | None = Field(None, max_length=32)
+    contact_email: str | None = Field(None, max_length=128)
     qr_image_url: str | None = Field(None, max_length=512)
     bank_account: BankAccountInput | None = None
     open_at: datetime | None = None
     close_at: datetime | None = None
     status: Literal["draft", "open", "closed"] | None = None
+
+    @field_validator("contact_qq")
+    @classmethod
+    def _check_qq(cls, value):
+        return check_qq(value)
+
+    @field_validator("contact_phone")
+    @classmethod
+    def _check_phone(cls, value):
+        return check_contact_phone(value)
+
+    @field_validator("contact_email")
+    @classmethod
+    def _check_email(cls, value):
+        return check_email(value)
 
     @field_validator("qr_image_url")
     @classmethod

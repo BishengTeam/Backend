@@ -151,6 +151,30 @@ def test_normalizers_tolerate_paste_artifacts():
     assert parse_score("642.5") is None
 
 
+def test_contact_fields_validate_and_survive_public_projection():
+    from pydantic import ValidationError
+
+    from app.schemas.cert_exchange import BatchCreateInput
+
+    data = BatchCreateInput(
+        title="换证批次",
+        contact_qq="12345678",
+        contact_phone="028-88886666",
+        contact_email="teacher@example.com",
+    )
+    batch = CertExchangeBatch(id=1, **data.model_dump())
+    payload = CertExchangeService.public_batch(batch)
+
+    assert payload["contact_qq"] == "12345678"
+    assert payload["contact_phone"] == "028-88886666"
+    assert payload["contact_email"] == "teacher@example.com"
+
+    with pytest.raises(ValidationError):
+        BatchCreateInput(title="换证批次", contact_qq="abc")
+    with pytest.raises(ValidationError):
+        BatchCreateInput(title="换证批次", contact_email="not-an-email")
+
+
 @pytest.fixture
 async def exchange(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")

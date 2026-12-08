@@ -42,6 +42,10 @@ class CertExchangeBatch(Base, TimestampMixin):
     )
     notice: Mapped[str | None] = mapped_column(Text)
     wechat_id: Mapped[str | None] = mapped_column(String(64))
+    # 未达标咨询方式：微信号 / QQ / 电话 / 邮箱四选多，空表示不展示。
+    contact_qq: Mapped[str | None] = mapped_column(String(32))
+    contact_phone: Mapped[str | None] = mapped_column(String(32))
+    contact_email: Mapped[str | None] = mapped_column(String(128))
     qr_image_url: Mapped[str | None] = mapped_column(String(512))
     # null 表示沿用全局银行收款账户；非 null 时覆盖户名/开户行/卡号/转账备注。
     bank_account: Mapped[dict | None] = mapped_column(JSON)
