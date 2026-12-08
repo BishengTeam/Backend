@@ -41,8 +41,25 @@ async def resolve_order_vendor(db, order) -> str | None:
         return "nisp"
     if (order.extra_data or {}).get("business_type") == "sangfor":
         return "sangfor"
-    # 换证订单是 SCSA-T 方向的深信服认证业务，复用深信服的流水审核权限，
-    # 否则会落到"非认证订单仅超级管理员可处理"。
+    # 换证订单按批次绑定的认证产品归属厂商；历史订单/未绑定批次回退深信服
+    # （SCSA-T 业务），否则会落到“非认证订单仅超级管理员可处理”。
     if (order.extra_data or {}).get("business_type") == "cert_exchange":
+        extra = order.extra_data or {}
+        vendor = extra.get("vendor")
+        if vendor:
+            return vendor
+        batch_id = extra.get("batch_id")
+        if batch_id:
+            from app.models.cert_exchange import CertExchangeBatch
+            from app.models.cert_product import CertProduct
+
+            batch = await db.get(CertExchangeBatch, int(batch_id))
+            product = (
+                await db.get(CertProduct, batch.cert_product_id)
+                if batch is not None and batch.cert_product_id
+                else None
+            )
+            if product is not None:
+                return product.type
         return "sangfor"
     return None

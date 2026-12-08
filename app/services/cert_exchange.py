@@ -27,6 +27,7 @@ from app.models.cert_exchange import (
     CertExchangeCandidate,
     CertExchangeQueryLog,
 )
+from app.models.cert_product import CertProduct
 from app.port.exceptions import BusinessException, NotFoundException
 from app.schemas.cert_exchange import BatchCreateInput, BatchUpdateInput, QueryInput
 from app.services.offline_payment import OfflinePaymentService
@@ -355,6 +356,12 @@ class CertExchangeService:
                 if existing is not None:
                     return self._order_summary(existing)
 
+                # 批次绑定的认证产品决定订单归属厂商（收款/退款审核权限）
+                product = (
+                    await db.get(CertProduct, batch.cert_product_id)
+                    if batch.cert_product_id
+                    else None
+                )
                 order = Order(
                     user_id=user_id,
                     order_kind="certification",
@@ -372,6 +379,9 @@ class CertExchangeService:
                         "candidate_id": candidate.id,
                         "score_snapshot": candidate.score,
                         "pass_score_snapshot": batch.pass_score,
+                        "vendor": product.type if product else "sangfor",
+                        "cert_product_id": product.id if product else None,
+                        "cert_product_name": product.chinese_name if product else None,
                     },
                 )
                 db.add(order)
@@ -457,9 +467,34 @@ class CertExchangeService:
                 order_counts[batch_id] = order_counts.get(batch_id, 0) + 1
                 if order.status in ("paid", "completed"):
                     paid_counts[batch_id] = paid_counts.get(batch_id, 0) + 1
+            product_ids = {
+                batch.cert_product_id for batch in batches if batch.cert_product_id
+            }
+            products = (
+                {
+                    product.id: product
+                    for product in (
+                        await db.scalars(
+                            select(CertProduct).where(CertProduct.id.in_(product_ids))
+                        )
+                    ).all()
+                }
+                if product_ids
+                else {}
+            )
+
+            def _product_fields(batch: CertExchangeBatch) -> dict:
+                product = products.get(batch.cert_product_id) if batch.cert_product_id else None
+                return {
+                    "cert_product_id": batch.cert_product_id,
+                    "cert_product_name": product.chinese_name if product else None,
+                    "vendor": product.type if product else "sangfor",
+                }
+
             return [
                 {
                     **self.public_batch(batch),
+                    **_product_fields(batch),
                     "bank_account": batch.bank_account,
                     "candidate_count": candidate_counts.get(batch.id, 0),
                     "query_count": query_counts.get(batch.id, 0),
@@ -471,9 +506,16 @@ class CertExchangeService:
                 for batch in batches
             ]
 
+    @staticmethod
+    async def _require_product(db, cert_product_id: int) -> None:
+        if await db.get(CertProduct, cert_product_id) is None:
+            raise NotFoundException("认证产品")
+
     async def admin_create_batch(self, data: BatchCreateInput, admin_id: int) -> dict:
         async with get_db_ctx() as db:
             async with db.begin():
+                if data.cert_product_id is not None:
+                    await self._require_product(db, data.cert_product_id)
                 batch = CertExchangeBatch(
                     **_batch_fields(data, partial=False), created_by=admin_id
                 )
@@ -490,7 +532,10 @@ class CertExchangeService:
                 batch = await db.get(CertExchangeBatch, batch_id)
                 if batch is None:
                     raise NotFoundException("换证批次")
-                for key, value in _batch_fields(data, partial=True).items():
+                payload = _batch_fields(data, partial=True)
+                if payload.get("cert_product_id") is not None:
+                    await self._require_product(db, payload["cert_product_id"])
+                for key, value in payload.items():
                     setattr(batch, key, value)
                 start = aware(batch.open_at)
                 end = aware(batch.close_at)

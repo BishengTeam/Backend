@@ -9,15 +9,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.adapter.database import Base
+from app.domain.h3c.src.index import H3cRegistration
+from app.domain.nisp.src.index import NispRegistration
 from app.domain.order.src.index import Order
 from app.models.cert_exchange import (
     CertExchangeBatch,
     CertExchangeCandidate,
     CertExchangeQueryLog,
 )
-from app.models.offline_payment import OfflinePayment, OfflinePaymentSettings
-from app.port.exceptions import BusinessException
-from app.schemas.cert_exchange import QueryInput
+from app.models.cert_product import CertProduct
+from app.models.offline_payment import (
+    OfflineBankEntry,
+    OfflinePayment,
+    OfflinePaymentAudit,
+    OfflinePaymentMaterial,
+    OfflinePaymentSettings,
+    OfflinePaymentSubmission,
+)
+from app.port.exceptions import BusinessException, NotFoundException
+from app.schemas.cert_exchange import BatchCreateInput, QueryInput
 from app.services.cert_exchange import (
     CertExchangeService,
     normalize_name,
@@ -153,9 +163,16 @@ async def exchange(monkeypatch):
                         CertExchangeBatch.__table__,
                         CertExchangeCandidate.__table__,
                         CertExchangeQueryLog.__table__,
+                        CertProduct.__table__,
                         Order.__table__,
+                        H3cRegistration.__table__,
+                        NispRegistration.__table__,
                         OfflinePayment.__table__,
                         OfflinePaymentSettings.__table__,
+                        OfflinePaymentSubmission.__table__,
+                        OfflinePaymentMaterial.__table__,
+                        OfflineBankEntry.__table__,
+                        OfflinePaymentAudit.__table__,
                     ],
                 )
             )
@@ -188,6 +205,15 @@ async def exchange(monkeypatch):
                 )
             )
             db.add(
+                CertProduct(
+                    id=10,
+                    type="renshe",
+                    code="RS-ZY",
+                    name="rs_zy",
+                    chinese_name="信息安全管理员",
+                )
+            )
+            db.add(
                 CertExchangeBatch(
                     id=1,
                     title="2026 全国 AI 安全竞赛 · 测试批次",
@@ -203,6 +229,17 @@ async def exchange(monkeypatch):
                     },
                 )
             )
+            db.add(
+                CertExchangeBatch(
+                    id=2,
+                    title="绑定认证产品的批次",
+                    direction_code="SCSA-S",
+                    cert_product_id=10,
+                    pass_score=600,
+                    fee_cents=38000,
+                    status="open",
+                )
+            )
             db.add_all(
                 [
                     CertExchangeCandidate(
@@ -210,6 +247,9 @@ async def exchange(monkeypatch):
                     ),
                     CertExchangeCandidate(
                         batch_id=1, name="李四", phone="13900139000", score=500, source_row=3
+                    ),
+                    CertExchangeCandidate(
+                        batch_id=2, name="王五", phone="13700137000", score=700, source_row=2
                     ),
                 ]
             )
@@ -324,3 +364,105 @@ async def test_preview_treats_existing_phone_as_conflict_only_in_append_mode(exc
     assert append["invalid"] == 1
     assert append["first_error"]["message"] == "该手机号已在本批次名单中"
     assert replace["invalid"] == 0
+
+
+async def test_create_order_records_bound_product_vendor(exchange):
+    service, factory = exchange
+
+    summary = await service.create_order(
+        9, QueryInput(batch_id=2, name="王五", phone="13700137000")
+    )
+
+    async with factory() as db:
+        order = await db.get(Order, summary["id"])
+    assert order.extra_data["vendor"] == "renshe"
+    assert order.extra_data["cert_product_id"] == 10
+    assert order.extra_data["cert_product_name"] == "信息安全管理员"
+    # 订单类型仍用报考方向，供订单列表/小程序展示
+    assert order.product_type == "SCSA-S"
+
+
+async def test_offline_payment_detail_exposes_bound_vendor(exchange):
+    from app.services.offline_payment import OfflinePaymentService
+
+    service, _ = exchange
+    summary = await service.create_order(
+        9, QueryInput(batch_id=2, name="王五", phone="13700137000")
+    )
+
+    detail = await OfflinePaymentService().detail(summary["id"])
+
+    # 后台线下收款区块据此判断该单归属厂商，决定谁能确认到账/退款
+    assert detail["business_link"]["vendor"] == "renshe"
+    assert detail["refund_business"] == "order"
+
+
+async def test_admin_batches_exposes_bound_product(exchange):
+    service, _ = exchange
+    batches = {item["id"]: item for item in await service.admin_batches()}
+
+    assert batches[2]["cert_product_id"] == 10
+    assert batches[2]["cert_product_name"] == "信息安全管理员"
+    assert batches[2]["vendor"] == "renshe"
+    # 未绑定产品的历史批次仍按深信服处理
+    assert batches[1]["vendor"] == "sangfor"
+    assert batches[1]["cert_product_name"] is None
+
+
+async def test_admin_create_batch_rejects_unknown_product(exchange):
+    service, _ = exchange
+
+    with pytest.raises(NotFoundException, match="认证产品"):
+        await service.admin_create_batch(
+            BatchCreateInput(title="绑定不存在的产品", cert_product_id=999),
+            admin_id=1,
+        )
+
+
+class _FakeBatchDB:
+    """resolve_order_vendor 只需要取批次与产品，用桩避免建全部业务表。"""
+
+    def __init__(self, batch=None, product=None):
+        self.batch = batch
+        self.product = product
+
+    async def scalar(self, _stmt):
+        return None
+
+    async def get(self, model, _pk):
+        if model is CertExchangeBatch:
+            return self.batch
+        if model is CertProduct:
+            return self.product
+        return None
+
+
+async def test_resolve_order_vendor_follows_batch_product():
+    from types import SimpleNamespace
+
+    from app.services.order_vendor import resolve_order_vendor
+
+    order = SimpleNamespace(
+        id=1,
+        application_id=None,
+        extra_data={"business_type": "cert_exchange", "batch_id": 2},
+    )
+    db = _FakeBatchDB(
+        batch=SimpleNamespace(cert_product_id=10),
+        product=SimpleNamespace(type="renshe"),
+    )
+    assert await resolve_order_vendor(db, order) == "renshe"
+
+    explicit = SimpleNamespace(
+        id=1,
+        application_id=None,
+        extra_data={"business_type": "cert_exchange", "vendor": "nisp"},
+    )
+    assert await resolve_order_vendor(db, explicit) == "nisp"
+
+    legacy = SimpleNamespace(
+        id=1,
+        application_id=None,
+        extra_data={"business_type": "cert_exchange", "batch_id": 1},
+    )
+    assert await resolve_order_vendor(_FakeBatchDB(), legacy) == "sangfor"

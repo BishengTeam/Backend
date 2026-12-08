@@ -33,6 +33,9 @@ class BatchCreateInput(BaseModel):
     direction_code: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)
     ] = "SCSA-T"
+    cert_product_id: int | None = Field(
+        None, ge=1, description="绑定认证产品（cert_product.id）；空=按深信服处理"
+    )
     pass_score: int = Field(600, ge=0, le=5000)
     fee_cents: int = Field(0, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)
@@ -68,6 +71,7 @@ class BatchUpdateInput(BaseModel):
     direction_code: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)
     ] | None = None
+    cert_product_id: int | None = Field(None, ge=1, description="绑定认证产品（cert_product.id）；null=解绑")
     pass_score: int | None = Field(None, ge=0, le=5000)
     fee_cents: int | None = Field(None, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)

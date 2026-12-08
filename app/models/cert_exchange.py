@@ -29,6 +29,11 @@ class CertExchangeBatch(Base, TimestampMixin):
     direction_code: Mapped[str] = mapped_column(
         String(16), nullable=False, default="SCSA-T", server_default="SCSA-T"
     )
+    # 批次绑定的认证产品：决定订单归属厂商（收款/退款审核权限）与产品名称；
+    # 历史批次为空时按深信服（SCSA-T）处理。
+    cert_product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cert_product.id", ondelete="SET NULL"), index=True
+    )
     pass_score: Mapped[int] = mapped_column(
         Integer, nullable=False, default=600, server_default="600"
     )

@@ -172,6 +172,17 @@ class OfflinePaymentService:
                 business_link = {"vendor": "sangfor", "registration_id": order.id, "batch_id": order.plan_id}
                 # Sangfor reuses the existing generic bank refund approval and ledger.
                 business = "order"
+            if (order.extra_data or {}).get("business_type") == "cert_exchange":
+                # 证书置换：批次绑定的认证产品决定归属厂商，收款/退款走通用线下流程。
+                from app.services.order_vendor import resolve_order_vendor
+
+                vendor = await resolve_order_vendor(db, order) or "sangfor"
+                business_link = {
+                    "vendor": vendor,
+                    "registration_id": order.id,
+                    "batch_id": (order.extra_data or {}).get("batch_id"),
+                }
+                business = "order"
             status = "refunded" if order.status == "refunded" else "closed" if order.status == "closed" and order.offline_status != "exception" else order.offline_status
             return {"order_id": order_id, "order_status": order.status, "out_trade_no": order.out_trade_no,
                 "product_type": order.product_type, "amount_cents": order.price,
