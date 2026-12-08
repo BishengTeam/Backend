@@ -32,6 +32,8 @@ class ReviewResponse(BaseModel):
     action: str
     comment: str | None
     created_at: datetime
+    # 审核对象的人话标识：用户为脱敏手机号+实名姓名，订单为订单号
+    target_label: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -39,3 +41,8 @@ class ReviewResponse(BaseModel):
 class ReviewFilter(BaseModel):
     target_type: str | None = Field(None, description="按审核对象类型筛选")
     target_id: int | None = Field(None, ge=1, description="按审核对象 ID 筛选")
+    action: Literal["approve", "reject"] | None = Field(None, description="按审核结果筛选")
+    reviewer_keyword: str | None = Field(None, max_length=64, description="审核人姓名关键词")
+    created_at_start: datetime | None = Field(None, description="审核时间起")
+    created_at_end: datetime | None = Field(None, description="审核时间止")
+    keyword: str | None = Field(None, max_length=64, description="对象关键词：手机号 / 姓名 / 订单号")

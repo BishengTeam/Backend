@@ -52,6 +52,7 @@ async def test_list_reviews_maps_reviewer_display_name(monkeypatch):
         _Result(scalar=2),
         _Result(items=reviews),
         _Result(items=[(7, "认证运营")]),
+        _Result(items=[(101, "13800138000", "张三"), (102, "13900139000", None)]),
     ])
 
     @asynccontextmanager
@@ -66,4 +67,7 @@ async def test_list_reviews_maps_reviewer_display_name(monkeypatch):
     assert by_id[2].reviewer_name == "认证运营"
     # 管理员已被删除 / 查不到时保持 None，前端回退 #id
     assert by_id[1].reviewer_name is None
+    # 对象列展示实名姓名 + 脱敏手机号，避免只有裸 ID
+    assert by_id[1].target_label == "张三 138****8000"
+    assert by_id[2].target_label == "139****9000"
     assert page.total == 2

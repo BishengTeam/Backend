@@ -2,13 +2,13 @@
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select, func
+from sqlalchemy import and_, func, or_, select
 
 from app.adapter.database import get_db_ctx
 from app.port.exceptions import BusinessException, ConflictException, NotFoundException
 from app.domain.review.src.index import Review
 from app.domain.renshe.src.index import RensheAuditLog
-from app.domain.user.src.index import AdminUser, UserRealname, UserStudent
+from app.domain.user.src.index import AdminUser, User, UserRealname, UserStudent
 from app.policy.quiz_scope import current_admin_display_name
 from app.domain.order.src.index import Order
 from app.schemas.common import PaginatedData
@@ -25,6 +25,14 @@ TARGET_CONFIG = {
 
 
 class ReviewService:
+
+    @staticmethod
+    def _mask_phone(value: str | None) -> str | None:
+        """列表默认脱敏口径，与用户管理列表保持一致。"""
+
+        if not value or len(value) < 7:
+            return value
+        return f"{value[:3]}****{value[-4:]}"
 
     async def create_review(
         self, reviewer_id: int, data: ReviewCreate
@@ -173,6 +181,48 @@ class ReviewService:
                     base = base.where(Review.target_type == filters.target_type)
                 if filters.target_id:
                     base = base.where(Review.target_id == filters.target_id)
+                if filters.action is not None:
+                    base = base.where(Review.action == filters.action)
+                if filters.created_at_start is not None:
+                    base = base.where(Review.created_at >= filters.created_at_start)
+                if filters.created_at_end is not None:
+                    base = base.where(Review.created_at <= filters.created_at_end)
+                if filters.reviewer_keyword:
+                    keyword = f"%{filters.reviewer_keyword.strip()}%"
+                    base = base.where(
+                        Review.reviewer_id.in_(
+                            select(AdminUser.id).where(
+                                AdminUser.display_name.ilike(keyword)
+                            )
+                        )
+                    )
+                if filters.keyword:
+                    keyword = f"%{filters.keyword.strip()}%"
+                    user_ids = (
+                        select(User.id)
+                        .outerjoin(UserRealname, UserRealname.user_id == User.id)
+                        .where(
+                            or_(
+                                User.phone.ilike(keyword),
+                                UserRealname.real_name.ilike(keyword),
+                            )
+                        )
+                    )
+                    order_ids = select(Order.id).where(
+                        Order.out_trade_no.ilike(keyword)
+                    )
+                    base = base.where(
+                        or_(
+                            and_(
+                                Review.target_type.in_(("identity", "student")),
+                                Review.target_id.in_(user_ids),
+                            ),
+                            and_(
+                                Review.target_type == "order",
+                                Review.target_id.in_(order_ids),
+                            ),
+                        )
+                    )
             count_stmt = select(func.count()).select_from(base.subquery())
             total = (await db.execute(count_stmt)).scalar() or 0
             stmt = base.order_by(Review.id.desc()).offset(
@@ -191,10 +241,54 @@ class ReviewService:
                     )
                 ).all()
                 names = {admin_id: display_name for admin_id, display_name in rows}
+
+            # 对象展示名：用户（实名姓名 + 脱敏手机号）/ 订单号，避免列表只有裸 ID
+            user_ids = {
+                review.target_id
+                for review in reviews
+                if review.target_type in ("identity", "student")
+            }
+            order_ids = {
+                review.target_id for review in reviews if review.target_type == "order"
+            }
+            user_labels: dict[int, str] = {}
+            if user_ids:
+                rows = (
+                    await db.execute(
+                        select(User.id, User.phone, UserRealname.real_name)
+                        .outerjoin(UserRealname, UserRealname.user_id == User.id)
+                        .where(User.id.in_(user_ids))
+                    )
+                ).all()
+                for user_id, phone, real_name in rows:
+                    parts = [
+                        part
+                        for part in (real_name, self._mask_phone(phone))
+                        if part
+                    ]
+                    user_labels[user_id] = " ".join(parts) or f"#{user_id}"
+            order_labels: dict[int, str] = {}
+            if order_ids:
+                rows = (
+                    await db.execute(
+                        select(Order.id, Order.out_trade_no).where(
+                            Order.id.in_(order_ids)
+                        )
+                    )
+                ).all()
+                order_labels = {
+                    order_id: out_trade_no or f"#{order_id}"
+                    for order_id, out_trade_no in rows
+                }
+
             items = []
             for review in reviews:
                 item = ReviewResponse.model_validate(review)
                 item.reviewer_name = names.get(review.reviewer_id)
+                if review.target_type == "order":
+                    item.target_label = order_labels.get(review.target_id)
+                else:
+                    item.target_label = user_labels.get(review.target_id)
                 items.append(item)
             return PaginatedData[ReviewResponse](
                 items=items,
