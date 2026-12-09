@@ -133,3 +133,10 @@ async def export(batch_id: int, _admin=Depends(read_guard)):
 async def upload_qr(file: UploadFile = File(...), _admin=Depends(write_guard)):
     result = await UploadService.save_file(file, sub_dir="cert-attachments")
     return success(data=result)
+
+
+@router.post("/cover", summary="上传入口封面")
+async def upload_cover(file: UploadFile = File(...), _admin=Depends(write_guard)):
+    """活动子 tab 入口卡封面（1404×640）；独立于通用 /admin/upload，避免要求 content:write。"""
+    result = await UploadService.save_file(file, sub_dir="cert-attachments")
+    return success(data=result)

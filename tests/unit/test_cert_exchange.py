@@ -175,6 +175,19 @@ def test_contact_fields_validate_and_survive_public_projection():
         BatchCreateInput(title="换证批次", contact_email="not-an-email")
 
 
+def test_entry_cover_accepts_only_uploaded_media():
+    from pydantic import ValidationError
+
+    data = BatchCreateInput(title="换证批次", cover_url="/api/media/2026/12/entry-cover.jpg")
+    batch = CertExchangeBatch(id=1, **data.model_dump())
+    payload = CertExchangeService.public_batch(batch)
+
+    assert payload["cover_url"] == "/api/media/2026/12/entry-cover.jpg"
+
+    with pytest.raises(ValidationError):
+        BatchCreateInput(title="换证批次", cover_url="https://cdn.example.com/cover.jpg")
+
+
 @pytest.fixture
 async def exchange(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")

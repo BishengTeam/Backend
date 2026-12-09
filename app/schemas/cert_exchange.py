@@ -16,6 +16,7 @@ AccountText = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 _QQ_RE = re.compile(r"^[1-9]\d{4,11}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _CONTACT_PHONE_RE = re.compile(r"^[0-9+\-() ]{5,32}$")
+_MEDIA_PREFIX = "/api/media/"
 
 
 def check_qq(value: str | None) -> str | None:
@@ -51,6 +52,13 @@ def check_contact_phone(value: str | None) -> str | None:
     return text
 
 
+def check_media_url(value: str | None, *, label: str) -> str | None:
+    """批次图片只接受本站上传口产物，避免在小程序里引用任意外链。"""
+    if value and not value.startswith(_MEDIA_PREFIX):
+        raise ValueError(f"{label}必须来自本站上传接口")
+    return value
+
+
 class BankAccountInput(BaseModel):
     """换证批次自定义收款账户；缺省字段沿用全局配置。"""
 
@@ -82,6 +90,7 @@ class BatchCreateInput(BaseModel):
     contact_phone: str | None = Field(None, max_length=32)
     contact_email: str | None = Field(None, max_length=128)
     qr_image_url: str | None = Field(None, max_length=512)
+    cover_url: str | None = Field(None, max_length=512, description="活动子 tab 入口卡封面")
     bank_account: BankAccountInput | None = None
     open_at: datetime | None = None
     close_at: datetime | None = None
@@ -113,9 +122,12 @@ class BatchCreateInput(BaseModel):
     @field_validator("qr_image_url")
     @classmethod
     def _check_qr(cls, value):
-        if value and not value.startswith("/api/media/"):
-            raise ValueError("二维码必须来自本站上传接口")
-        return value
+        return check_media_url(value, label="二维码")
+
+    @field_validator("cover_url")
+    @classmethod
+    def _check_cover(cls, value):
+        return check_media_url(value, label="封面图")
 
 
 class BatchUpdateInput(BaseModel):
@@ -136,6 +148,7 @@ class BatchUpdateInput(BaseModel):
     contact_phone: str | None = Field(None, max_length=32)
     contact_email: str | None = Field(None, max_length=128)
     qr_image_url: str | None = Field(None, max_length=512)
+    cover_url: str | None = Field(None, max_length=512, description="活动子 tab 入口卡封面")
     bank_account: BankAccountInput | None = None
     open_at: datetime | None = None
     close_at: datetime | None = None
@@ -159,9 +172,12 @@ class BatchUpdateInput(BaseModel):
     @field_validator("qr_image_url")
     @classmethod
     def _check_qr(cls, value):
-        if value and not value.startswith("/api/media/"):
-            raise ValueError("二维码必须来自本站上传接口")
-        return value
+        return check_media_url(value, label="二维码")
+
+    @field_validator("cover_url")
+    @classmethod
+    def _check_cover(cls, value):
+        return check_media_url(value, label="封面图")
 
 
 class QueryInput(BaseModel):

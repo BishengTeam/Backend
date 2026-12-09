@@ -230,6 +230,7 @@ class CertExchangeService:
             "contact_phone": batch.contact_phone or "",
             "contact_email": batch.contact_email or "",
             "qr_image_url": batch.qr_image_url or "",
+            "cover_url": batch.cover_url or "",
             "status": batch.status,
             "open_at": batch.open_at,
             "close_at": batch.close_at,

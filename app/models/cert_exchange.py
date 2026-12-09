@@ -47,6 +47,8 @@ class CertExchangeBatch(Base, TimestampMixin, RecycleBinMixin):
     contact_phone: Mapped[str | None] = mapped_column(String(32))
     contact_email: Mapped[str | None] = mapped_column(String(128))
     qr_image_url: Mapped[str | None] = mapped_column(String(512))
+    # 活动子 tab 入口卡封面（1404×640，与活动卡同规格）；空表示入口卡不显示封面。
+    cover_url: Mapped[str | None] = mapped_column(String(512))
     # null 表示沿用全局银行收款账户；非 null 时覆盖户名/开户行/卡号/转账备注。
     bank_account: Mapped[dict | None] = mapped_column(JSON)
     open_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
