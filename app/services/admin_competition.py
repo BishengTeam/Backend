@@ -29,7 +29,7 @@ from app.utils.excel import export_csv
 _ITEM_FIELDS = (
     "id", "name", "description", "cover_url", "poster_url", "start_time",
     "end_time", "registration_deadline", "is_active",
-    "show_schedule", "show_signup", "custom_fields",
+    "show_schedule", "show_signup", "show_cert_exchange", "custom_fields",
     "attachments", "created_at", "quiz_library_id",
 )
 
@@ -195,6 +195,7 @@ class AdminCompetitionService:
                     is_active=data.is_active,
                     show_schedule=data.show_schedule,
                     show_signup=data.show_signup,
+                    show_cert_exchange=data.show_cert_exchange,
                     custom_fields=validate_custom_fields(
                         data.custom_fields if hasattr(data, "custom_fields") else None
                     ),

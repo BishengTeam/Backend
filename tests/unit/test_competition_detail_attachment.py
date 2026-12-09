@@ -93,6 +93,7 @@ def _make_competition(**overrides: Any) -> SimpleNamespace:
         is_active=True,
         show_schedule=True,
         show_signup=True,
+        show_cert_exchange=False,
         quiz_library_id=None,
         custom_fields=[],
         created_at=now - timedelta(days=3),
@@ -168,8 +169,10 @@ async def test_get_event_detail_rejects_inactive_or_missing(
 async def test_get_event_detail_carries_display_flags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """详情透出 show_schedule/show_signup；关闭后小程序不渲染对应区块。"""
-    hidden = _detail_competition(show_schedule=False, show_signup=False)
+    """详情透出 show_schedule/show_signup/show_cert_exchange；关闭后小程序不渲染对应区块。"""
+    hidden = _detail_competition(
+        show_schedule=False, show_signup=False, show_cert_exchange=True
+    )
     session = _FakeSession(competitions=[hidden], tracks=[_make_track()])
     _patch_db(monkeypatch, competition_module, session)
 
@@ -177,14 +180,16 @@ async def test_get_event_detail_carries_display_flags(
 
     assert detail.show_schedule is False
     assert detail.show_signup is False
+    assert detail.show_cert_exchange is True
 
-    # 默认（历史赛事未显式配置）两个开关均为展示
+    # 默认（历史赛事未显式配置）：时间/报名展示，换证入口关闭
     visible = _detail_competition()
     session = _FakeSession(competitions=[visible])
     _patch_db(monkeypatch, competition_module, session)
     detail = await CompetitionService().get_event_detail(1)
     assert detail.show_schedule is True
     assert detail.show_signup is True
+    assert detail.show_cert_exchange is False
 
 
 # ── 附件 PDF 渲染 ────────────────────────────────────────────
@@ -340,17 +345,23 @@ async def test_admin_update_persists_poster_and_attachments(
 async def test_admin_update_persists_display_flags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """管理端可按赛事关闭详情页比赛时间/赛道报名区块。"""
+    """管理端可按赛事关闭详情页比赛时间/赛道报名区块、开关换证入口。"""
     competition = _detail_competition()
     session = _FakeSession(competitions=[competition], tracks=[_make_track()])
     _patch_db(monkeypatch, admin_competition_module, session)
 
     item = await AdminCompetitionService().update(
         1,
-        AdminCompetitionUpdate(show_schedule=False, show_signup=False),
+        AdminCompetitionUpdate(
+            show_schedule=False,
+            show_signup=False,
+            show_cert_exchange=True,
+        ),
     )
 
     assert competition.show_schedule is False
     assert competition.show_signup is False
+    assert competition.show_cert_exchange is True
     assert item.show_schedule is False
     assert item.show_signup is False
+    assert item.show_cert_exchange is True

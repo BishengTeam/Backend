@@ -26,6 +26,8 @@ class Competition(Base, RecycleBinMixin, TimestampMixin):
     # 详情页展示开关：关闭后小程序不渲染对应区块（时间仍参与截止判断；报名接口同步拒绝）
     show_schedule: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     show_signup: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # 详情页「我要换证」入口开关：开启后小程序底栏展示外部换证登记表入口
+    show_cert_exchange: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     custom_fields: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=list, server_default="[]")
     # 绑定的练习题库（quiz_library.id）：小程序赛事详情页据此透出「前往题库练习」入口
     quiz_library_id: Mapped[int | None] = mapped_column(

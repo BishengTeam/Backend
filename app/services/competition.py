@@ -109,6 +109,7 @@ class CompetitionService:
                     is_active=c.is_active,
                     show_schedule=c.show_schedule,
                     show_signup=c.show_signup,
+                    show_cert_exchange=c.show_cert_exchange,
                     custom_fields=c.custom_fields,
                     tracks=await _track_briefs(db, c.id),
                     created_at=c.created_at,
@@ -134,6 +135,7 @@ class CompetitionService:
                 is_active=competition.is_active,
                 show_schedule=competition.show_schedule,
                 show_signup=competition.show_signup,
+                show_cert_exchange=competition.show_cert_exchange,
                 custom_fields=competition.custom_fields,
                 attachments=[
                     CompetitionAttachment.model_validate(a)
