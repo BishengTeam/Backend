@@ -19,10 +19,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.adapter.database import Base, TimestampMixin
+from app.adapter.database import Base, RecycleBinMixin, TimestampMixin
 
 
-class CertExchangeBatch(Base, TimestampMixin):
+class CertExchangeBatch(Base, TimestampMixin, RecycleBinMixin):
     __tablename__ = "cert_exchange_batch"
 
     title: Mapped[str] = mapped_column(String(128), nullable=False)

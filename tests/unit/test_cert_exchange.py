@@ -378,6 +378,48 @@ async def test_import_rejects_whole_file_when_a_row_is_invalid(exchange):
     assert count == 2
 
 
+async def test_archive_hides_batch_from_admin_and_public(exchange):
+    service, _ = exchange
+    await service.admin_archive_batch(1)
+
+    ids = [row["id"] for row in await service.admin_batches()]
+    assert 1 not in ids
+    with pytest.raises(NotFoundException):
+        await service.get_batch(1)
+    with pytest.raises(BusinessException, match="已归档"):
+        await service.query(7, QueryInput(batch_id=1, name="张三", phone="13800138000"))
+
+
+async def test_archived_batch_restores_and_moves_into_recycle_bin(exchange, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import app.services.recycle_bin as recycle
+
+    service, factory = exchange
+
+    @asynccontextmanager
+    async def ctx():
+        async with factory() as db:
+            yield db
+
+    monkeypatch.setattr("app.services.recycle_bin.get_db_ctx", ctx)
+    recycle_service = recycle.RecycleBinService()
+
+    await service.admin_archive_batch(1)
+    assert await recycle_service.restore_archived(
+        "cert_exchange", [1], admin_id=1, is_super_admin=True
+    ) == 1
+
+    await service.admin_archive_batch(1)
+    assert await recycle_service.delete_archived("cert_exchange", [1], admin_id=1) == 1
+
+    async with factory() as db:
+        batch = await db.get(CertExchangeBatch, 1)
+        assert batch.status == "closed"
+        assert batch.deleted_at is not None
+        assert batch.restore_until is not None
+
+
 async def test_delete_candidate_blocks_ordered_students_and_clear_skips_them(exchange):
     service, factory = exchange
     # 张三达标并建单 → 受保护；李四未达标、无订单 → 可删

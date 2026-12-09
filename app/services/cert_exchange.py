@@ -251,6 +251,10 @@ class CertExchangeService:
 
     @staticmethod
     def _assert_queryable(batch: CertExchangeBatch) -> None:
+        if batch.deleted_at is not None:
+            raise BusinessException("该批次已删除")
+        if batch.status == "archived":
+            raise BusinessException("该批次已归档")
         if batch.status == "draft":
             raise BusinessException("换证通道尚未开放")
         start = aware(batch.open_at)
@@ -261,7 +265,10 @@ class CertExchangeService:
         async with get_db_ctx() as db:
             batch = await db.scalar(
                 select(CertExchangeBatch)
-                .where(CertExchangeBatch.status == "open")
+                .where(
+                    CertExchangeBatch.status == "open",
+                    CertExchangeBatch.deleted_at.is_(None),
+                )
                 .order_by(CertExchangeBatch.id.desc())
                 .limit(1)
             )
@@ -272,7 +279,7 @@ class CertExchangeService:
     async def get_batch(self, batch_id: int) -> dict:
         async with get_db_ctx() as db:
             batch = await db.get(CertExchangeBatch, batch_id)
-            if batch is None:
+            if batch is None or batch.status == "archived" or batch.deleted_at is not None:
                 raise NotFoundException("换证批次")
             return self.public_batch(batch)
 
@@ -430,7 +437,16 @@ class CertExchangeService:
     async def admin_batches(self) -> list[dict]:
         async with get_db_ctx() as db:
             batches = list(
-                (await db.scalars(select(CertExchangeBatch).order_by(CertExchangeBatch.id.desc()))).all()
+                (
+                    await db.scalars(
+                        select(CertExchangeBatch)
+                        .where(
+                            CertExchangeBatch.status != "archived",
+                            CertExchangeBatch.deleted_at.is_(None),
+                        )
+                        .order_by(CertExchangeBatch.id.desc())
+                    )
+                ).all()
             )
             if not batches:
                 return []
@@ -544,6 +560,19 @@ class CertExchangeService:
                 end = aware(batch.close_at)
                 if start and end and end <= start:
                     raise BusinessException("关闭时间必须晚于开放时间")
+                await db.flush()
+                await db.refresh(batch)
+                return self.public_batch(batch)
+
+    async def admin_archive_batch(self, batch_id: int) -> dict:
+        """归档批次：从小程序与批次列表收起，进入回收站的「已归档」页签。"""
+
+        async with get_db_ctx() as db:
+            async with db.begin():
+                batch = await db.get(CertExchangeBatch, batch_id)
+                if batch is None or batch.deleted_at is not None:
+                    raise NotFoundException("换证批次")
+                batch.status = "archived"
                 await db.flush()
                 await db.refresh(batch)
                 return self.public_batch(batch)

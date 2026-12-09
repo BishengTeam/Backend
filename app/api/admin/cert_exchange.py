@@ -36,6 +36,14 @@ async def update_batch(batch_id: int, body: BatchUpdateInput, _admin=Depends(wri
     return success(data=await service.admin_update_batch(batch_id, body), message="批次已保存")
 
 
+@router.post("/batches/{batch_id}/archive", summary="归档批次")
+async def archive_batch(batch_id: int, _admin=Depends(write_guard)):
+    return success(
+        data=await service.admin_archive_batch(batch_id),
+        message="批次已归档，可在回收站查看",
+    )
+
+
 @router.post("/batches/{batch_id}/import/preview", summary="上传成绩表预览")
 async def preview_import(
     batch_id: int,
@@ -79,7 +87,7 @@ async def candidates(
 
 
 @router.delete("/batches/{batch_id}/candidates/{candidate_id}", summary="删除单条成绩")
-async def delete_candidate(batch_id: int, candidate_id: int, _admin=Depends(guard)):
+async def delete_candidate(batch_id: int, candidate_id: int, _admin=Depends(write_guard)):
     return success(
         data=await service.admin_delete_candidate(batch_id, candidate_id),
         message="成绩已删除",
@@ -87,7 +95,7 @@ async def delete_candidate(batch_id: int, candidate_id: int, _admin=Depends(guar
 
 
 @router.delete("/batches/{batch_id}/candidates", summary="清空成绩名单")
-async def clear_candidates(batch_id: int, _admin=Depends(guard)):
+async def clear_candidates(batch_id: int, _admin=Depends(write_guard)):
     data = await service.admin_clear_candidates(batch_id)
     message = f"已清空 {data['deleted']} 条"
     if data["skipped"]:
@@ -95,7 +103,8 @@ async def clear_candidates(batch_id: int, _admin=Depends(guard)):
     return success(data=data, message=message)
 
 
-@router.get("/queries", summary="查询审计")async def queries(
+@router.get("/queries", summary="查询审计")
+async def queries(
     batch_id: int | None = Query(None, ge=1),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),

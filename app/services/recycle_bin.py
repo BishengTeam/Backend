@@ -62,6 +62,7 @@ from app.domain.content.src.index import (
     Zone,
 )
 from app.domain.plan.src.index import Plan
+from app.models.cert_exchange import CertExchangeBatch
 from app.port.exceptions import BusinessException, ForbiddenException, NotFoundException
 from app.domain.user.src.index import User
 
@@ -161,6 +162,8 @@ TRASH_MODULES: dict[str, TrashModuleSpec] = {
         TrashModuleSpec("quiz_library", "题库", QuizLibrary, "name", "quiz_library_manage",
                         "tombstone", {"name": TOMBSTONE_TEXT, "name_reserved": False},
                         library_scoped=True),
+        TrashModuleSpec("cert_exchange", "证书置换批次", CertExchangeBatch, "title",
+                        "cert_exchange:write"),
     ]
 }
 
@@ -174,6 +177,8 @@ ARCHIVED_MODULES: dict[str, dict[str, Any]] = {
     "plan": {"model": Plan, "title": "name", "label": "认证批次", "restorable": False},
     "agreement_template": {"model": AgreementTemplate, "title": "title",
                            "label": "协议模板", "restorable": False},
+    "cert_exchange": {"model": CertExchangeBatch, "title": "title",
+                      "label": "证书置换批次", "restorable": True},
 }
 
 # 用户页签特殊口径（决策 10/11）：禁用用户进回收站（恢复=启用，复用 toggle 的
@@ -676,6 +681,25 @@ class RecycleBinService:
         if meta.get("super_admin_only") and not is_super_admin:
             raise ForbiddenException("恢复已归档课程仅超级管理员可操作")
         restored = 0
+        if module_key == "cert_exchange":
+            async with get_db_ctx() as db:
+                async with db.begin():
+                    rows = list(
+                        (
+                            await db.scalars(
+                                select(CertExchangeBatch).where(
+                                    CertExchangeBatch.id.in_(ids),
+                                    CertExchangeBatch.status == "archived",
+                                    CertExchangeBatch.deleted_at.is_(None),
+                                )
+                            )
+                        ).all()
+                    )
+                    for row in rows:
+                        # 归档前可能是开放/关闭，恢复时统一回「已关闭」，避免直接重新收单
+                        row.status = "closed"
+                        restored += 1
+            return restored
         if module_key == "course":
             from app.services.admin_course import AdminCourseService
 
@@ -726,8 +750,29 @@ class RecycleBinService:
     async def delete_archived(self, module_key: str, ids: list[int], *, admin_id: int) -> int:
         """归档条目 → 移入回收站（删除态，启动 30 天倒计时）。
 
-        仅题库支持：原「题库管理页归档视图」的移入回收站入口随视图一起收编到这里。
+        题库与原题库页的移入回收站入口；证书置换批次同样支持先归档再移入回收站。
         """
+        if module_key == "cert_exchange":
+            deleted = 0
+            async with get_db_ctx() as db:
+                async with db.begin():
+                    rows = list(
+                        (
+                            await db.scalars(
+                                select(CertExchangeBatch).where(
+                                    CertExchangeBatch.id.in_(ids),
+                                    CertExchangeBatch.status == "archived",
+                                    CertExchangeBatch.deleted_at.is_(None),
+                                )
+                            )
+                        ).all()
+                    )
+                    for row in rows:
+                        row.status = "closed"
+                        row.deleted_at = utcnow()
+                        row.restore_until = utcnow() + RESTORE_WINDOW
+                        deleted += 1
+            return deleted
         if module_key != "quiz_library":
             raise BusinessException("该模块不支持从归档移入回收站")
         from app.schemas.admin_quiz_contract import AdminQuizLibraryStatusUpdate
