@@ -150,6 +150,7 @@ def _make_competition(**overrides: Any) -> SimpleNamespace:
         is_active=True,
         show_schedule=True,
         show_signup=True,
+        show_cert_exchange=False,
         quiz_library_id=None,
         custom_fields=[
             {"key": "student_id", "label": "学号", "type": "text",
