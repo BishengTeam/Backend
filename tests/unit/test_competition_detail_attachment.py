@@ -94,6 +94,7 @@ def _make_competition(**overrides: Any) -> SimpleNamespace:
         show_schedule=True,
         show_signup=True,
         show_cert_exchange=False,
+        cert_exchange_url=None,
         quiz_library_id=None,
         custom_fields=[],
         created_at=now - timedelta(days=3),
@@ -171,7 +172,10 @@ async def test_get_event_detail_carries_display_flags(
 ) -> None:
     """详情透出 show_schedule/show_signup/show_cert_exchange；关闭后小程序不渲染对应区块。"""
     hidden = _detail_competition(
-        show_schedule=False, show_signup=False, show_cert_exchange=True
+        show_schedule=False,
+        show_signup=False,
+        show_cert_exchange=True,
+        cert_exchange_url="https://docs.qq.com/form/page/ABC123",
     )
     session = _FakeSession(competitions=[hidden], tracks=[_make_track()])
     _patch_db(monkeypatch, competition_module, session)
@@ -181,6 +185,7 @@ async def test_get_event_detail_carries_display_flags(
     assert detail.show_schedule is False
     assert detail.show_signup is False
     assert detail.show_cert_exchange is True
+    assert detail.cert_exchange_url == "https://docs.qq.com/form/page/ABC123"
 
     # 默认（历史赛事未显式配置）：时间/报名展示，换证入口关闭
     visible = _detail_competition()
@@ -190,6 +195,7 @@ async def test_get_event_detail_carries_display_flags(
     assert detail.show_schedule is True
     assert detail.show_signup is True
     assert detail.show_cert_exchange is False
+    assert detail.cert_exchange_url is None
 
 
 # ── 附件 PDF 渲染 ────────────────────────────────────────────
@@ -356,12 +362,15 @@ async def test_admin_update_persists_display_flags(
             show_schedule=False,
             show_signup=False,
             show_cert_exchange=True,
+            cert_exchange_url="https://docs.qq.com/form/page/NEW123",
         ),
     )
 
     assert competition.show_schedule is False
     assert competition.show_signup is False
     assert competition.show_cert_exchange is True
+    assert competition.cert_exchange_url == "https://docs.qq.com/form/page/NEW123"
     assert item.show_schedule is False
     assert item.show_signup is False
     assert item.show_cert_exchange is True
+    assert item.cert_exchange_url == "https://docs.qq.com/form/page/NEW123"

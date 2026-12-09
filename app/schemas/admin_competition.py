@@ -30,6 +30,8 @@ class AdminCompetitionCreate(BaseModel):
     show_signup: bool = True
     # 「我要换证」入口开关（默认关闭，按赛事开启）
     show_cert_exchange: bool = False
+    # 换证登记表链接；空则小程序回退内置默认链接
+    cert_exchange_url: str | None = Field(None, max_length=512)
     tracks: list[AdminCompetitionTrackInput] = Field(default_factory=list)
     custom_fields: list[FormFieldConfig] | None = None
     attachments: list[CompetitionAttachment] | None = None
@@ -50,6 +52,7 @@ class AdminCompetitionUpdate(BaseModel):
     show_schedule: bool | None = None
     show_signup: bool | None = None
     show_cert_exchange: bool | None = None
+    cert_exchange_url: str | None = Field(None, max_length=512)
     tracks: list[AdminCompetitionTrackInput] | None = None
     attachments: list[CompetitionAttachment] | None = None
     # 绑定的练习题库（None=解绑）
@@ -69,6 +72,7 @@ class AdminCompetitionListItem(BaseModel):
     show_schedule: bool = True
     show_signup: bool = True
     show_cert_exchange: bool = False
+    cert_exchange_url: str | None = None
     tracks: list[CompetitionTrackBrief] = Field(default_factory=list)
     total_enrolled: int = 0
     created_at: datetime

@@ -39,6 +39,8 @@ class CompetitionListItem(BaseModel):
     show_signup: bool = True
     # 「我要换证」入口开关（开启后详情页展示外部换证登记表入口）
     show_cert_exchange: bool = False
+    # 换证登记表链接；空则小程序回退内置默认链接
+    cert_exchange_url: str | None = None
     tracks: list[CompetitionTrackBrief] = Field(default_factory=list)
     created_at: datetime
 
@@ -73,6 +75,8 @@ class CompetitionDetail(BaseModel):
     show_signup: bool = True
     # 「我要换证」入口开关（开启后详情页展示外部换证登记表入口）
     show_cert_exchange: bool = False
+    # 换证登记表链接；空则小程序回退内置默认链接
+    cert_exchange_url: str | None = None
     custom_fields: list[dict] | None = None
     attachments: list[CompetitionAttachment] = Field(default_factory=list)
     tracks: list[CompetitionTrackBrief] = Field(default_factory=list)

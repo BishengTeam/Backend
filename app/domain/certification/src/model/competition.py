@@ -28,6 +28,8 @@ class Competition(Base, RecycleBinMixin, TimestampMixin):
     show_signup: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # 详情页「我要换证」入口开关：开启后小程序底栏展示外部换证登记表入口
     show_cert_exchange: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # 换证登记表链接（腾讯文档/金数据等）；空则小程序回退内置默认链接
+    cert_exchange_url: Mapped[str | None] = mapped_column(String(512))
     custom_fields: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=list, server_default="[]")
     # 绑定的练习题库（quiz_library.id）：小程序赛事详情页据此透出「前往题库练习」入口
     quiz_library_id: Mapped[int | None] = mapped_column(
