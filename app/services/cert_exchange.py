@@ -688,8 +688,59 @@ class CertExchangeService:
                 "page_size": page_size,
             }
 
-    async def admin_queries(
-        self, batch_id: int | None, *, page: int, page_size: int
+    @staticmethod
+    async def _ordered_candidate_ids(db, batch_id: int) -> set[int]:
+        """已建换证订单（待支付/已支付/已完成）的名单 id，禁止从名单里删掉。"""
+
+        rows = await db.execute(
+            select(Order.extra_data["candidate_id"].as_integer()).where(
+                Order.status.in_(ACTIVE_ORDER_STATUSES),
+                Order.extra_data["business_type"].as_string() == BUSINESS_TYPE,
+                Order.extra_data["batch_id"].as_integer() == batch_id,
+            )
+        )
+        return {value for (value,) in rows.all() if value}
+
+    async def admin_delete_candidate(self, batch_id: int, candidate_id: int) -> dict:
+        async with get_db_ctx() as db:
+            async with db.begin():
+                candidate = await db.get(CertExchangeCandidate, candidate_id)
+                if candidate is None or candidate.batch_id != batch_id:
+                    raise NotFoundException("成绩名单")
+                if candidate_id in await self._ordered_candidate_ids(db, batch_id):
+                    raise BusinessException("该学生已有换证订单，不能从名单中删除")
+                await db.delete(candidate)
+        return {"deleted": 1}
+
+    async def admin_clear_candidates(self, batch_id: int) -> dict:
+        async with get_db_ctx() as db:
+            async with db.begin():
+                if await db.get(CertExchangeBatch, batch_id) is None:
+                    raise NotFoundException("换证批次")
+                protected = await self._ordered_candidate_ids(db, batch_id)
+                skipped = 0
+                if protected:
+                    skipped = (
+                        await db.scalar(
+                            select(func.count())
+                            .select_from(CertExchangeCandidate)
+                            .where(
+                                CertExchangeCandidate.batch_id == batch_id,
+                                CertExchangeCandidate.id.in_(protected),
+                            )
+                        )
+                        or 0
+                    )
+                conditions = [CertExchangeCandidate.batch_id == batch_id]
+                if protected:
+                    conditions.append(CertExchangeCandidate.id.not_in(protected))
+                result = await db.execute(
+                    delete(CertExchangeCandidate).where(*conditions)
+                )
+                deleted = result.rowcount or 0
+        return {"deleted": deleted, "skipped": skipped}
+
+    async def admin_queries(        self, batch_id: int | None, *, page: int, page_size: int
     ) -> dict:
         async with get_db_ctx() as db:
             query = select(CertExchangeQueryLog)

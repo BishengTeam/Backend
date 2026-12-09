@@ -378,6 +378,45 @@ async def test_import_rejects_whole_file_when_a_row_is_invalid(exchange):
     assert count == 2
 
 
+async def test_delete_candidate_blocks_ordered_students_and_clear_skips_them(exchange):
+    service, factory = exchange
+    # 张三达标并建单 → 受保护；李四未达标、无订单 → 可删
+    await service.create_order(7, QueryInput(batch_id=1, name="张三", phone="13800138000"))
+
+    with pytest.raises(BusinessException, match="已有换证订单"):
+        await service.admin_delete_candidate(1, 1)
+
+    assert await service.admin_delete_candidate(1, 2) == {"deleted": 1}
+
+    cleared = await service.admin_clear_candidates(1)
+    assert cleared == {"deleted": 0, "skipped": 1}
+
+    async with factory() as db:
+        rows = list(
+            await db.scalars(
+                select(CertExchangeCandidate).where(CertExchangeCandidate.batch_id == 1)
+            )
+        )
+    assert [row.name for row in rows] == ["张三"]
+
+
+async def test_clear_candidates_removes_everything_without_orders(exchange):
+    service, factory = exchange
+
+    cleared = await service.admin_clear_candidates(1)
+
+    assert cleared == {"deleted": 2, "skipped": 0}
+    async with factory() as db:
+        assert (
+            await db.scalar(
+                select(CertExchangeCandidate)
+                .where(CertExchangeCandidate.batch_id == 1)
+                .limit(1)
+            )
+            is None
+        )
+
+
 async def test_preview_treats_existing_phone_as_conflict_only_in_append_mode(exchange):
     service, _ = exchange
     content = sheet([["张三", "13800138000", 642]])

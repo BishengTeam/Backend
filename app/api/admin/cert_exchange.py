@@ -78,8 +78,24 @@ async def candidates(
     )
 
 
-@router.get("/queries", summary="查询审计")
-async def queries(
+@router.delete("/batches/{batch_id}/candidates/{candidate_id}", summary="删除单条成绩")
+async def delete_candidate(batch_id: int, candidate_id: int, _admin=Depends(guard)):
+    return success(
+        data=await service.admin_delete_candidate(batch_id, candidate_id),
+        message="成绩已删除",
+    )
+
+
+@router.delete("/batches/{batch_id}/candidates", summary="清空成绩名单")
+async def clear_candidates(batch_id: int, _admin=Depends(guard)):
+    data = await service.admin_clear_candidates(batch_id)
+    message = f"已清空 {data['deleted']} 条"
+    if data["skipped"]:
+        message += f"，{data['skipped']} 条因已有换证订单保留"
+    return success(data=data, message=message)
+
+
+@router.get("/queries", summary="查询审计")async def queries(
     batch_id: int | None = Query(None, ge=1),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=2000),
