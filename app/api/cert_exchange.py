@@ -1,6 +1,6 @@
 """小程序 · AI 安全竞赛换证中心。"""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.middleware.auth import get_current_user
 from app.middleware.client_ip import trusted_client_ip
@@ -14,10 +14,14 @@ service = CertExchangeService()
 
 
 @router.get("/batches/current", summary="当前开放的换证批次")
-async def current_batch():
-    """无开放批次时返回 ``data: null``，客户端据此隐藏活动专区入口。"""
+async def current_batch(competition_id: int | None = Query(None, ge=1)):
+    """无开放批次时返回 ``data: null``，客户端据此隐藏活动专区入口。
 
-    return success(data=await service.current_batch())
+    带 ``competition_id`` 时返回该竞赛绑定的最近一个批次（不校验开放状态），
+    供竞赛详情页「我要换证」在未配置外链时跳转。
+    """
+
+    return success(data=await service.current_batch(competition_id))
 
 
 @router.get("/batches/{batch_id}", summary="换证批次详情")

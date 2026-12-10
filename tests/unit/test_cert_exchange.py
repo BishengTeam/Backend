@@ -188,6 +188,26 @@ def test_entry_cover_accepts_only_uploaded_media():
         BatchCreateInput(title="换证批次", cover_url="https://cdn.example.com/cover.jpg")
 
 
+def test_batch_projection_carries_the_bound_competition():
+    from app.schemas.cert_exchange import BatchCreateInput
+
+    data = BatchCreateInput(title="换证批次", competition_id=7)
+    batch = CertExchangeBatch(id=1, **data.model_dump())
+    payload = CertExchangeService.public_batch(
+        batch, competition_title="2026 年 AI 安全竞赛"
+    )
+
+    assert payload["competition_id"] == 7
+    assert payload["competition_title"] == "2026 年 AI 安全竞赛"
+
+    # 未关联竞赛时两个字段都为空，小程序端据此不展示「对应竞赛」
+    plain = CertExchangeService.public_batch(
+        CertExchangeBatch(id=2, title="未关联竞赛的批次", fee_cents=0)
+    )
+    assert plain["competition_id"] is None
+    assert plain["competition_title"] is None
+
+
 @pytest.fixture
 async def exchange(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")

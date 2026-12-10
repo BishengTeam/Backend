@@ -34,6 +34,11 @@ class CertExchangeBatch(Base, TimestampMixin, RecycleBinMixin):
     cert_product_id: Mapped[int | None] = mapped_column(
         ForeignKey("cert_product.id", ondelete="SET NULL"), index=True
     )
+    # 对应竞赛：竞赛详情页「我要换证」未配置外链时，跳转该竞赛绑定的换证批次；
+    # 小程序换证页据此展示「对应竞赛」并可回跳竞赛详情。
+    competition_id: Mapped[int | None] = mapped_column(
+        ForeignKey("competition.id", ondelete="SET NULL"), index=True
+    )
     pass_score: Mapped[int] = mapped_column(
         Integer, nullable=False, default=600, server_default="600"
     )

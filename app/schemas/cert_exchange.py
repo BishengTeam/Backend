@@ -82,6 +82,9 @@ class BatchCreateInput(BaseModel):
     cert_product_id: int | None = Field(
         None, ge=1, description="绑定认证产品（cert_product.id）；空=按深信服处理"
     )
+    competition_id: int | None = Field(
+        None, ge=1, description="对应竞赛（competition.id）；空=不关联竞赛"
+    )
     pass_score: int = Field(600, ge=0, le=5000)
     fee_cents: int = Field(0, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)
@@ -140,6 +143,7 @@ class BatchUpdateInput(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)
     ] | None = None
     cert_product_id: int | None = Field(None, ge=1, description="绑定认证产品（cert_product.id）；null=解绑")
+    competition_id: int | None = Field(None, ge=1, description="对应竞赛（competition.id）；null=解绑")
     pass_score: int | None = Field(None, ge=0, le=5000)
     fee_cents: int | None = Field(None, ge=0, le=100_000_000)
     notice: str | None = Field(None, max_length=5000)

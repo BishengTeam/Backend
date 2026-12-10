@@ -21,6 +21,7 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy import delete, func, select
 
 from app.adapter.database import get_db_ctx
+from app.domain.certification.src.model.competition import Competition
 from app.domain.order.src.index import Order, apply_order_status_transition
 from app.models.cert_exchange import (
     CertExchangeBatch,
@@ -216,10 +217,14 @@ def parse_candidate_sheet(content: bytes) -> list[dict]:
 class CertExchangeService:
     # ── 小程序端 ────────────────────────────────────────────────────────────
     @staticmethod
-    def public_batch(batch: CertExchangeBatch) -> dict:
+    def public_batch(
+        batch: CertExchangeBatch, *, competition_title: str | None = None
+    ) -> dict:
         return {
             "id": batch.id,
             "title": batch.title,
+            "competition_id": batch.competition_id,
+            "competition_title": competition_title,
             "direction_code": batch.direction_code,
             "pass_score": batch.pass_score,
             "fee_cents": batch.fee_cents,
@@ -262,8 +267,34 @@ class CertExchangeService:
         if start and now() < start:
             raise BusinessException("换证通道尚未开放")
 
-    async def current_batch(self) -> dict | None:
+    @staticmethod
+    async def _competition_title(db, competition_id: int | None) -> str | None:
+        if not competition_id:
+            return None
+        competition = await db.get(Competition, competition_id)
+        return competition.name if competition else None
+
+    async def current_batch(self, competition_id: int | None = None) -> dict | None:
         async with get_db_ctx() as db:
+            if competition_id is not None:
+                # 竞赛详情页按「对应竞赛」取批次：不再校验开放状态（是否展示由后台赛事开关决定），
+                # 只要批次未归档、未删除就返回，供「我要换证」未配置外链时跳转。
+                batch = await db.scalar(
+                    select(CertExchangeBatch)
+                    .where(
+                        CertExchangeBatch.competition_id == competition_id,
+                        CertExchangeBatch.status != "archived",
+                        CertExchangeBatch.deleted_at.is_(None),
+                    )
+                    .order_by(CertExchangeBatch.id.desc())
+                    .limit(1)
+                )
+                if batch is None:
+                    return None
+                return self.public_batch(
+                    batch,
+                    competition_title=await self._competition_title(db, competition_id),
+                )
             batch = await db.scalar(
                 select(CertExchangeBatch)
                 .where(
@@ -275,14 +306,20 @@ class CertExchangeService:
             )
             if batch is None or not self._is_open(batch):
                 return None
-            return self.public_batch(batch)
+            return self.public_batch(
+                batch,
+                competition_title=await self._competition_title(db, batch.competition_id),
+            )
 
     async def get_batch(self, batch_id: int) -> dict:
         async with get_db_ctx() as db:
             batch = await db.get(CertExchangeBatch, batch_id)
             if batch is None or batch.status == "archived" or batch.deleted_at is not None:
                 raise NotFoundException("换证批次")
-            return self.public_batch(batch)
+            return self.public_batch(
+                batch,
+                competition_title=await self._competition_title(db, batch.competition_id),
+            )
 
     async def query(
         self,
@@ -511,10 +548,33 @@ class CertExchangeService:
                     "vendor": product.type if product else "sangfor",
                 }
 
+            competition_ids = {
+                batch.competition_id for batch in batches if batch.competition_id
+            }
+            competitions = (
+                {
+                    competition.id: competition
+                    for competition in (
+                        await db.scalars(
+                            select(Competition).where(
+                                Competition.id.in_(competition_ids)
+                            )
+                        )
+                    ).all()
+                }
+                if competition_ids
+                else {}
+            )
+
             return [
                 {
                     **self.public_batch(batch),
                     **_product_fields(batch),
+                    "competition_title": (
+                        competitions[batch.competition_id].name
+                        if batch.competition_id in competitions
+                        else None
+                    ),
                     "bank_account": batch.bank_account,
                     "candidate_count": candidate_counts.get(batch.id, 0),
                     "query_count": query_counts.get(batch.id, 0),
@@ -531,18 +591,30 @@ class CertExchangeService:
         if await db.get(CertProduct, cert_product_id) is None:
             raise NotFoundException("认证产品")
 
+    @staticmethod
+    async def _require_competition(db, competition_id: int) -> None:
+        if await db.get(Competition, competition_id) is None:
+            raise NotFoundException("竞赛")
+
     async def admin_create_batch(self, data: BatchCreateInput, admin_id: int) -> dict:
         async with get_db_ctx() as db:
             async with db.begin():
                 if data.cert_product_id is not None:
                     await self._require_product(db, data.cert_product_id)
+                if data.competition_id is not None:
+                    await self._require_competition(db, data.competition_id)
                 batch = CertExchangeBatch(
                     **_batch_fields(data, partial=False), created_by=admin_id
                 )
                 db.add(batch)
                 await db.flush()
                 await db.refresh(batch)
-                return self.public_batch(batch)
+                return self.public_batch(
+                    batch,
+                    competition_title=await self._competition_title(
+                        db, batch.competition_id
+                    ),
+                )
 
     async def admin_update_batch(
         self, batch_id: int, data: BatchUpdateInput
@@ -555,6 +627,8 @@ class CertExchangeService:
                 payload = _batch_fields(data, partial=True)
                 if payload.get("cert_product_id") is not None:
                     await self._require_product(db, payload["cert_product_id"])
+                if payload.get("competition_id") is not None:
+                    await self._require_competition(db, payload["competition_id"])
                 for key, value in payload.items():
                     setattr(batch, key, value)
                 start = aware(batch.open_at)
@@ -563,7 +637,12 @@ class CertExchangeService:
                     raise BusinessException("关闭时间必须晚于开放时间")
                 await db.flush()
                 await db.refresh(batch)
-                return self.public_batch(batch)
+                return self.public_batch(
+                    batch,
+                    competition_title=await self._competition_title(
+                        db, batch.competition_id
+                    ),
+                )
 
     async def admin_archive_batch(self, batch_id: int) -> dict:
         """归档批次：从小程序与批次列表收起，进入回收站的「已归档」页签。"""
@@ -576,7 +655,12 @@ class CertExchangeService:
                 batch.status = "archived"
                 await db.flush()
                 await db.refresh(batch)
-                return self.public_batch(batch)
+                return self.public_batch(
+                    batch,
+                    competition_title=await self._competition_title(
+                        db, batch.competition_id
+                    ),
+                )
 
     # ── 管理端：名单 ────────────────────────────────────────────────────────
     async def admin_preview_import(
