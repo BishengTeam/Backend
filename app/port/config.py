@@ -309,6 +309,9 @@ class Settings(BaseSettings):
     LOGIN_POSTER_URL: str | None = None
 
     CORS_ORIGINS: list[str] = []
+    # 第一方入口正则：覆盖 CORS_ORIGINS 之外的自家来源（如视频站备用 IP 入口）。
+    # 留空时用 app/middleware/cors.py 里的默认值，新增入口不必改配置。
+    CORS_ORIGIN_REGEX: str | None = None
 
     UPLOAD_DIR: str = "./uploads"
     # Emergency stop for new cash orders; existing transfers/refunds stay operable.
