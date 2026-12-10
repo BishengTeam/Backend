@@ -22,6 +22,7 @@ from app.domain.certification.src.index import (
 )
 from app.domain.user.src.index import User
 from app.port.exceptions import ForbiddenException
+from app.services.course_storage import CourseStorage
 from app.services.videoweb_site import VideoWebSiteService
 
 pytestmark = [pytest.mark.integration_db, pytest.mark.asyncio]
@@ -39,6 +40,15 @@ async def ctx(monkeypatch):
 
     for module in ("app.services.videoweb_site", "app.services.course"):
         monkeypatch.setattr(importlib.import_module(module), "get_db_ctx", ctx_fn)
+    # playback() 内部会自己 new 一个 CourseService（不经过 _course_service），
+    # 那条路径上的存储没被下面的假对象覆盖，会真的去连 OSS：CI 没有桶配置时
+    # 直接抛 "课程 OSS 未配置"。这里把存储方法整体换成假实现。
+    monkeypatch.setattr(CourseStorage, "object_exists", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        CourseStorage,
+        "signed_url",
+        AsyncMock(return_value="https://signed.invalid/cover.jpg"),
+    )
     monkeypatch.setattr(
         VideoWebSiteService,
         "_course_service",
