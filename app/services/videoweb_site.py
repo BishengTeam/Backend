@@ -5,6 +5,7 @@
 """
 
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 
@@ -24,6 +25,22 @@ from app.port.exceptions import ForbiddenException, NotFoundException
 from app.schemas.course import ChapterProgressUpsert, CourseFilter
 from app.services.course import CourseService
 from app.services.videoweb import VideoWebService
+
+# 视频站把 PDF 走「站点同源反代」：learn 的 nginx 把 `/videoweb/oss/<key>`
+# 原样反代到 OSS 桶，浏览器侧不再跨域，也就与 OSS 桶 CORS 无关。
+# 前端 `mediaUrl()` 会给相对路径补上 vite base（/videoweb），因此这里只回
+# `/oss/<object_key>?<OSS 签名>`；返回绝对地址会让浏览器直连 OSS。
+# 签名只覆盖 object_key（OSS V1 签名不含 host），换域名/端口不影响校验。
+DOCUMENT_PROXY_PREFIX = "/oss"
+
+
+def document_proxy_path(signed_url: str) -> str:
+    """把 OSS 预签名地址换成视频站同源路径；非 http(s) 地址保持原样。"""
+    if not signed_url.startswith(("http://", "https://")):
+        return signed_url
+    parts = urlsplit(signed_url)
+    suffix = f"?{parts.query}" if parts.query else ""
+    return f"{DOCUMENT_PROXY_PREFIX}{parts.path}{suffix}"
 
 
 class VideoWebSiteService:
@@ -190,7 +207,23 @@ class VideoWebSiteService:
             if document
             else await service.issue_playback(user_id, course_id, chapter_id)
         )
-        return data.model_dump()
+        payload = data.model_dump()
+        # 同一个 `/resource` 接口同时服务 PDF 和视频：只有文档改走同源反代，
+        # 视频仍直连 OSS（大文件不该经过网关/隧道）。
+        if document and await cls._is_document(course_id, chapter_id):
+            payload["url"] = document_proxy_path(payload["url"])
+        return payload
+
+    @staticmethod
+    async def _is_document(course_id: int, chapter_id: int) -> bool:
+        async with get_db_ctx() as db:
+            resource_type = await db.scalar(
+                select(CourseChapter.resource_type).where(
+                    CourseChapter.id == chapter_id,
+                    CourseChapter.course_id == course_id,
+                )
+            )
+        return resource_type == "document"
 
     @classmethod
     async def save_progress(

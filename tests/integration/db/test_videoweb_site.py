@@ -183,3 +183,37 @@ async def test_note_requires_learning_access(ctx):
     finally:
         async with ctx.factory() as db, db.begin():
             await db.execute(delete(User).where(User.id == outsider_id))
+
+
+async def test_document_playback_uses_site_relative_proxy_path(ctx):
+    """PDF 章节回同源相对路径；同一接口下的视频章节仍直连 OSS。"""
+    async with ctx.factory() as db, db.begin():
+        document = CourseChapter(
+            course_id=ctx.cid,
+            title="文档章",
+            sort_order=2,
+            resource_type="document",
+            resource_storage_key=f"doc-{uuid4().hex}.pdf",
+            original_filename="a.pdf",
+            content_type="application/pdf",
+            size_bytes=100,
+            page_count=3,
+        )
+        db.add(document)
+        await db.flush()
+        document_id = document.id
+    try:
+        data = await VideoWebSiteService.playback(
+            ctx.uid, ctx.cid, document_id, document=True
+        )
+        assert data["url"] == "/oss/cover.jpg"
+
+        video = await VideoWebSiteService.playback(
+            ctx.uid, ctx.cid, ctx.chid, document=True
+        )
+        assert video["url"] == "https://signed.invalid/cover.jpg"
+    finally:
+        async with ctx.factory() as db, db.begin():
+            await db.execute(
+                delete(CourseChapter).where(CourseChapter.id == document_id)
+            )
