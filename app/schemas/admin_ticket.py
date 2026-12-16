@@ -13,6 +13,7 @@ class AdminTicketFilter(BaseModel):
 
 class AdminTicketUpdate(BaseModel):
     teacher_id: int | None = Field(None, ge=1)
+    assigned_admin_id: int | None = Field(None, ge=1)
     status: str | None = None
 
 
@@ -28,10 +29,18 @@ class AdminTicketBatchStatusResult(BaseModel):
     skipped: int
 
 
+class AdminTicketAssignee(BaseModel):
+    id: int
+    display_name: str
+    role: str
+
+
 class AdminTicketListItem(BaseModel):
     id: int
     user_id: int
     teacher_id: int | None = None
+    assigned_admin_id: int | None = None
+    assigned_admin_name: str | None = None
     content: str | None = None
     status: str
     created_at: datetime

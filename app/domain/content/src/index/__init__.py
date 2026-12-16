@@ -1,6 +1,7 @@
 """domain/content 公开入口。"""
 
 from app.domain.content.src.model.activity import Activity, ActivityRegistration, ActivityReminder
+from app.domain.content.src.model.admin_notification import AdminNotification
 from app.domain.content.src.model.agreement import Agreement
 from app.domain.content.src.model.agreement_template import (
     AGREEMENT_TEMPLATE_TYPES,
@@ -20,6 +21,7 @@ __all__ = [
     "Activity",
     "ActivityRegistration",
     "ActivityReminder",
+    "AdminNotification",
     "Agreement",
     "AGREEMENT_TEMPLATE_TYPES",
     "AgreementAcceptance",

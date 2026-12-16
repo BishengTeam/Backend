@@ -3,7 +3,7 @@ from app.models.offline_payment import (OfflinePaymentSettings, OfflinePayment, 
     OfflinePaymentSubmission, OfflineBankEntry, OfflinePaymentAudit)
 from app.domain.content.src.index import (
     Activity, ActivityRegistration, ActivityReminder,
-    Agreement, Ticket, Zone,
+    AdminNotification, Agreement, Ticket, Zone,
     DocumentResource, GzhArticle, Popup, SharePoster,
 )
 from app.domain.certification.src.index import (
@@ -132,6 +132,7 @@ __all__ = [
     "ActivityRegistration",
     "ActivityReminder",
     "ADMIN_ROLES",
+    "AdminNotification",
     "AdminPasswordHistory",
     "AdminSecurityAudit",
     "AdminUser",

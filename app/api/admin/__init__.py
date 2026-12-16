@@ -25,6 +25,7 @@ from app.api.admin.points_mall import router as points_mall_router
 from app.api.admin.popups import router as popups_router
 from app.api.admin.share_posters import router as share_posters_router
 from app.api.admin.nisp import router as nisp_router
+from app.api.admin.notifications import router as notifications_router
 from app.api.admin.plans import router as plans_router
 from app.api.admin.reviews import router as reviews_router
 from app.api.admin.prices import router as prices_router
@@ -81,6 +82,7 @@ router.include_router(deployment_acceptance_router)
 router.include_router(agreements_router)
 router.include_router(agreement_templates_router)
 router.include_router(tickets_router)
+router.include_router(notifications_router)
 router.include_router(statistics_router)
 router.include_router(system_updates_router)
 router.include_router(h3c_router)

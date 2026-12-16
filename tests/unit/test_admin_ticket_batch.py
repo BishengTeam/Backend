@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.adapter.database import Base
 from app.api.admin import tickets as tickets_api
-from app.domain.content.src.index import Ticket
+from app.domain.content.src.index import AdminNotification, Ticket
 from app.middleware import auth
 from app.middleware.error_handler import app_exception_handler, validation_exception_handler
 from app.port.exceptions import AppException
@@ -28,7 +28,9 @@ async def ticket_db(monkeypatch):
     try:
         async with engine.begin() as connection:
             await connection.run_sync(
-                lambda db: Base.metadata.create_all(db, tables=[Ticket.__table__])
+                lambda db: Base.metadata.create_all(
+                    db, tables=[Ticket.__table__, AdminNotification.__table__]
+                )
             )
         factory = async_sessionmaker(engine, expire_on_commit=False)
 
