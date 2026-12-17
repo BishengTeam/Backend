@@ -633,16 +633,12 @@ if [[ -n "$new_ready" ]]; then
   log "new readiness dependencies: $(readiness_value "$new_ready" checks)"
 fi
 
-local_count="$(find "$backup_dir" -maxdepth 1 -type f -name '*.dump' | wc -l)"
-if (( local_count > 7 )); then
-  find "$backup_dir" -maxdepth 1 -type f -name '*.dump' -printf '%T@ %p\n' \
-    | sort -rn | tail -n +"$((local_count - 6))" \
-    | while read -r _ path; do rm -f "$path"; done
-fi
-find "$backup_dir" -maxdepth 1 -type f -name '*.dump' -mtime +7 -printf '%p\n' \
-  | while read -r path; do
+find "$backup_dir" -maxdepth 1 -type f -name '*.dump' -mtime +7 -printf '%T@ %p\n' \
+  | sort -n | while read -r _ path; do
       local_count="$(find "$backup_dir" -maxdepth 1 -type f -name '*.dump' | wc -l)"
-      (( local_count > 7 )) && rm -f "$path"
+      if (( local_count > 7 )); then
+        rm -f "$path"
+      fi
     done
 
 if [[ -f "$bundle_dir/upgrade_release.sh" ]]; then

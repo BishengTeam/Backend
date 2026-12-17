@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import shutil
+import time
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -97,3 +99,80 @@ def test_release_bundle_contains_updater_and_maintenance_page():
     page = (ROOT / "deploy/nginx/maintenance.html").read_text(encoding="utf-8")
     assert "系统维护中" in page
     assert "503" in page
+
+
+def _local_backup_prune_block(source: str) -> str:
+    start = source.index(
+        "find \"$backup_dir\" -maxdepth 1 -type f -name '*.dump' -mtime +7"
+    )
+    end = source.index('if [[ -f "$bundle_dir/upgrade_release.sh" ]]', start)
+    return source[start:end]
+
+
+def _make_dumps(tmp_path: Path, count: int, old_indexes: tuple[int, ...]) -> list[Path]:
+    dumps = []
+    for index in range(count):
+        path = tmp_path / f"2026.12.{index:02d}.{index + 1}.dump"
+        path.write_text("dump", encoding="utf-8")
+        dumps.append(path)
+    old = time.time() - 9 * 24 * 3600
+    for index in old_indexes:
+        os.utime(dumps[index], (old, old))
+    return dumps
+
+
+def _run_prune(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
+    script = 'set -euo pipefail\nbackup_dir="$1"\n' + _local_backup_prune_block(source)
+    return subprocess.run(
+        ["bash", "-c", script, "bash", tmp_path.as_posix()],
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("bash") is None,
+    reason="本地备份清理行为测试需要 bash",
+)
+def test_local_backup_pruning_keeps_old_dump_without_failing(tmp_path):
+    source = (ROOT / "scripts/upgrade_release.sh").read_text(encoding="utf-8")
+    dumps = _make_dumps(tmp_path, 6, (0,))
+
+    result = _run_prune(tmp_path, source)
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in tmp_path.glob("*.dump")) == sorted(
+        path.name for path in dumps
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("bash") is None,
+    reason="本地备份清理行为测试需要 bash",
+)
+def test_local_backup_pruning_keeps_recent_dumps_and_at_least_seven(tmp_path):
+    source = (ROOT / "scripts/upgrade_release.sh").read_text(encoding="utf-8")
+    dumps = _make_dumps(tmp_path, 8, (0, 1))
+
+    result = _run_prune(tmp_path, source)
+
+    assert result.returncode == 0, result.stderr
+    remaining = {path.name for path in tmp_path.glob("*.dump")}
+    # 只删超过 7 天的最老一份；总数保持至少 7 份
+    assert len(remaining) == 7
+    assert dumps[0].name not in remaining
+    assert dumps[1].name in remaining
+
+
+@pytest.mark.skipif(
+    shutil.which("bash") is None,
+    reason="本地备份清理行为测试需要 bash",
+)
+def test_local_backup_pruning_keeps_all_recent_dumps(tmp_path):
+    source = (ROOT / "scripts/upgrade_release.sh").read_text(encoding="utf-8")
+    dumps = _make_dumps(tmp_path, 8, ())
+
+    result = _run_prune(tmp_path, source)
+
+    assert result.returncode == 0, result.stderr
+    assert len(list(tmp_path.glob("*.dump"))) == len(dumps)
