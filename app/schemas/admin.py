@@ -116,6 +116,7 @@ class AdminLoginResponse(BaseModel):
     # Deliberately required: omitting the role-derived permission set must
     # fail response construction instead of silently granting legacy defaults.
     permissions: list[str]
+    quiz_library_scope: Literal["all", "independent", "course", "none"] = "all"
     session_mode: Literal["normal", "restricted"]
     must_change_password: bool
 

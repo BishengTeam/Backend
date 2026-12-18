@@ -15,6 +15,7 @@ from app.adapter.security import (
 )
 from app.domain.user.src.index import AdminPasswordHistory, AdminUser
 from app.policy.permissions import resolve_admin_permissions
+from app.policy.quiz_scope import resolve_quiz_library_scope
 from app.port.exceptions import BusinessException, UnauthorizedException
 from app.schemas.admin import AdminInfo, AdminLoginResponse, AdminReauthResponse
 from app.services.admin_security_audit import AdminAuditContext, AdminSecurityAuditService
@@ -232,6 +233,7 @@ class AdminAuthService:
                 expires_in=ADMIN_SESSION_EXPIRE_MINUTES * 60,
                 admin=AdminInfo.model_validate(admin),
                 permissions=resolve_admin_permissions(admin),
+                quiz_library_scope=resolve_quiz_library_scope(admin).value,
                 session_mode=session_mode,
                 must_change_password=admin.must_change_password,
             )
