@@ -48,7 +48,10 @@ async def update_profile(
 )
 async def decrypt_phone(body: PhoneDecryptRequest, current_user=Depends(get_current_user)):
     phone = await UserService().decrypt_phone(
-        current_user.id, body.encrypted_data, body.iv
+        current_user.id,
+        body.encrypted_data,
+        body.iv,
+        phone_code=body.phone_code,
     )
     return success(data={"phone": phone}, message="手机号解密成功")
 

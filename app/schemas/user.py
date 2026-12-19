@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ── 登录 ──
@@ -47,8 +47,16 @@ class LogoutRequest(BaseModel):
 
 
 class PhoneDecryptRequest(BaseModel):
-    encrypted_data: str
-    iv: str
+    # 新版 getPhoneNumber 返回动态 code，无需 session_key；旧版仍可提交 encrypted_data+iv。
+    phone_code: str | None = Field(None, min_length=1, max_length=128)
+    encrypted_data: str | None = None
+    iv: str | None = None
+
+    @model_validator(mode="after")
+    def _require_source(self) -> "PhoneDecryptRequest":
+        if self.phone_code or (self.encrypted_data and self.iv):
+            return self
+        raise ValueError("需要提供微信手机号授权 code 或 encrypted_data+iv")
 
 
 # ── Level 1: 基础资料（无需审核） ──

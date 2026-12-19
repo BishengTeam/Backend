@@ -270,6 +270,8 @@ class AuthSystemTests(unittest.TestCase):
         r = PhoneDecryptRequest(encrypted_data="enc", iv="iv_val")
         self.assertEqual(r.encrypted_data, "enc")
         self.assertEqual(r.iv, "iv_val")
+        r2 = PhoneDecryptRequest(phone_code="wx-phone-code")
+        self.assertEqual(r2.phone_code, "wx-phone-code")
         with self.assertRaises(PydanticValidationError):
             PhoneDecryptRequest()
         with self.assertRaises(PydanticValidationError):

@@ -911,15 +911,31 @@ class UserService:
             )
             await db.commit()
 
-    async def decrypt_phone(self, user_id: int, encrypted_data: str, iv: str) -> str:
-        session_key = await redis_get_safe(f"{SESSION_KEY_PREFIX}{user_id}")
-        if not session_key:
-            raise BusinessException("登录凭证已过期，请重新登录后再绑定手机号")
-
-        try:
-            phone = WechatClient.decrypt_phone(encrypted_data, iv, session_key)
-        except Exception as e:
-            raise BusinessException(f"手机号解密失败，请重新授权: {e}") from e
+    async def decrypt_phone(
+        self,
+        user_id: int,
+        encrypted_data: str | None = None,
+        iv: str | None = None,
+        *,
+        phone_code: str | None = None,
+    ) -> str:
+        if phone_code:
+            # 新版 getPhoneNumber 返回动态 code：直接用 access_token 换取手机号，
+            # 不依赖登录时缓存的 session_key（避免 7 天过期/Restart 后失效）。
+            try:
+                phone = await WechatClient().get_phone_number(phone_code)
+            except Exception as e:
+                raise BusinessException("手机号授权已失效，请重新点击授权") from e
+        else:
+            if not encrypted_data or not iv:
+                raise BusinessException("缺少手机号授权凭证")
+            session_key = await redis_get_safe(f"{SESSION_KEY_PREFIX}{user_id}")
+            if not session_key:
+                raise BusinessException("微信登录态已过期，请退出后重新登录再获取手机号")
+            try:
+                phone = WechatClient.decrypt_phone(encrypted_data, iv, session_key)
+            except Exception as e:
+                raise BusinessException(f"手机号解密失败，请重新授权: {e}") from e
 
         async with get_db_ctx() as db:
             existing = (
