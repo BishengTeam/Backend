@@ -1,6 +1,7 @@
 """安全整改回归：HTML 消毒、上传白名单、可信客户端 IP。"""
 import asyncio
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -112,7 +113,7 @@ def test_media_endpoint_serves_cert_attachment_subdirectory(tmp_path, monkeypatc
     ))
 
     response = asyncio.run(get_file(saved["file_id"]))
-    assert response.path.endswith(saved["file_id"])
+    assert Path(response.path) == Path(tmp_path) / saved["file_id"]
     with pytest.raises(Exception):
         asyncio.run(get_file("course/secret.mp4"))
 
