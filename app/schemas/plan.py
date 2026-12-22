@@ -144,6 +144,7 @@ class PlanProjectResponse(BaseModel):
     product_is_active: bool = True
     product_renshe_status: str | None = None
     skill_level: str | None = None
+    application_type: str | None = None
     config_id: int | None = None
     config: dict | None = None
     price_cents: int

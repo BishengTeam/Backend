@@ -4,9 +4,15 @@ from copy import deepcopy
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 
+from app.models.renshe_project import RensheProjectConfig
 from app.port.exceptions import BusinessException
-from app.schemas.renshe_project import RensheProjectWrite
+from app.schemas.renshe_project import (
+    RensheCommitmentTemplateBinding,
+    RensheCommitmentTemplateReference,
+    RensheProjectWrite,
+)
 from app.services.renshe_project import RensheProjectService, supported_programs, graduated_configuration
 from app.services.renshe_graduated import save_template
 from tests.unit.test_renshe_projects import isolated as _isolated, project_data, create_batch
@@ -115,3 +121,87 @@ async def test_registry_selection_uses_its_own_config_and_locks_used_projects(is
             chinese_name=project.chinese_name, expected_version=project.version,
             occupation_code=second["occupation_code"], skill_level=second["skill_level"],
         ), product_id=project.id, admin_id=1)
+
+
+@pytest.mark.asyncio
+async def test_selection_ids_create_one_version_with_all_adapted_types_without_template(isolated):
+    service = RensheProjectService()
+    selection_ids = [
+        "information_security:4:工龄型",
+        "information_security:4:复合型",
+        "information_security:4:学历型",
+    ]
+    result = await service.save(
+        RensheProjectWrite(
+            chinese_name="信息安全管理员四级",
+            selection_ids=selection_ids,
+            status="available",
+        ),
+        admin_id=1,
+    )
+    assert result.status == "available"
+    assert result.version == 1
+    assert result.commitment_template is None
+    assert [item.selection_id for item in result.options] == selection_ids
+    assert len({item.config_id for item in result.options}) == 3
+    assert all(item.validation_errors == [] for item in result.options)
+    async with isolated.db() as db:
+        rows = list(
+            (
+                await db.scalars(
+                    select(RensheProjectConfig).where(
+                        RensheProjectConfig.product_id == result.id
+                    )
+                )
+            ).all()
+        )
+    assert len(rows) == 3
+    assert {row.option_key for row in rows} == set(selection_ids)
+    assert {row.version for row in rows} == {1}
+
+
+@pytest.mark.asyncio
+async def test_selection_ids_cannot_mix_occupations(isolated):
+    with pytest.raises(BusinessException, match="同一个职业"):
+        await RensheProjectService().save(
+            RensheProjectWrite(
+                chinese_name="混选项目",
+                selection_ids=[
+                    "information_security:4:学历型",
+                    "human_resources:4:学历型",
+                ],
+            ),
+            admin_id=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_commitment_template_binding_updates_all_project_options(isolated):
+    service = RensheProjectService()
+    project = await service.save(
+        RensheProjectWrite(
+            chinese_name="多路径承诺书",
+            selection_ids=[
+                "information_security:4:工龄型",
+                "information_security:4:复合型",
+                "information_security:4:学历型",
+            ],
+            status="available",
+        ),
+        admin_id=1,
+    )
+    template = save_template("测试承诺书.pdf", b"%PDF-1.4\nfixture")
+    updated = await service.save_commitment_template(
+        project.id,
+        RensheCommitmentTemplateBinding(
+            expected_version=project.version,
+            commitment_template=RensheCommitmentTemplateReference(**template),
+        ),
+        admin_id=1,
+    )
+    assert updated.version == project.version + 1
+    assert len(updated.options) == 3
+    assert all(
+        option.config.commitment_template["sha256"] == template["sha256"]
+        for option in updated.options
+    )

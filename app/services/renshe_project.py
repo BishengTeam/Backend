@@ -26,6 +26,7 @@ from app.models.renshe_project import RensheProjectConfig
 from app.port.exceptions import BusinessException, ConflictException, NotFoundException
 from app.schemas.renshe_project import (
     RensheProjectConfiguration,
+    RensheProjectOptionResponse,
     RensheProjectResponse,
     RensheProjectWrite,
 )
@@ -268,19 +269,51 @@ def configuration_errors(config: dict) -> list[str]:
     return errors
 
 
-def name_review_notices(name: str, config: dict) -> list[str]:
+def _option_key(config: dict) -> str:
+    return str(config.get("selection_id") or "legacy")
+
+
+def name_review_notices(name: str, config: dict, configs: list[dict] | None = None) -> list[str]:
     """Flag explicit conflicting names for humans; never guess a product's identity."""
+    configurations = configs or [config]
     own = config.get("occupation_name", "")
     mentioned = {item["occupation_name"] for item in combinations()
                  if item["occupation_name"] in name and item["occupation_name"] != own}
     notices = [f"名称包含「{item}」，实际工种为「{own}」，请人工核查，不自动改归属" for item in sorted(mentioned)]
     levels = set(re.findall(r"高级技师|中级工|初级工|高级工|技师|五级|四级|三级|二级|一级", name))
-    expected = {config.get("skill_level"), config.get("export_skill_level")}
+    expected = {
+        value
+        for item in configurations
+        for value in (item.get("skill_level"), item.get("export_skill_level"))
+        if value
+    }
     if levels - expected:
-        notices.append(f"名称等级与实际配置「{config.get('export_skill_level', '')}／{config.get('skill_level', '')}」可能不一致，请人工核查")
+        configured_levels = "、".join(
+            dict.fromkeys(
+                f"{item.get('export_skill_level', '')}／{item.get('skill_level', '')}"
+                for item in configurations
+            )
+        )
+        notices.append(f"名称等级与实际配置「{configured_levels}」可能不一致，请人工核查")
     types = {value for value in ("学历型", "工龄型", "复合型", "无类型") if value in name}
-    if types - set(config.get("application_types", [])):
-        notices.append("名称申报类型与实际配置可能不一致，请人工核查")
+    expected_types = {
+        value
+        for item in configurations
+        for value in item.get("application_types", [])
+    }
+    if types - expected_types:
+        configured_types = "、".join(
+            dict.fromkeys(
+                value
+                for item in configurations
+                for value in item.get("application_types", [])
+            )
+        )
+        notices.append(
+            f"名称申报类型与实际配置「{configured_types}」可能不一致，请人工核查"
+            if configured_types
+            else "名称申报类型与实际配置可能不一致，请人工核查"
+        )
     return notices
 
 
@@ -386,19 +419,57 @@ class RensheProjectService:
 
     @staticmethod
     async def latest(db, product_id: int) -> RensheProjectConfig | None:
-        return await db.scalar(
-            select(RensheProjectConfig)
-            .where(RensheProjectConfig.product_id == product_id)
-            .order_by(RensheProjectConfig.version.desc())
-            .limit(1)
+        rows = await RensheProjectService.latest_options(db, product_id)
+        return rows[0] if rows else None
+
+    @staticmethod
+    async def latest_options(db, product_id: int) -> list[RensheProjectConfig]:
+        version = await db.scalar(
+            select(func.max(RensheProjectConfig.version)).where(
+                RensheProjectConfig.product_id == product_id
+            )
+        )
+        if version is None:
+            return []
+        return list(
+            (
+                await db.scalars(
+                    select(RensheProjectConfig)
+                    .where(
+                        RensheProjectConfig.product_id == product_id,
+                        RensheProjectConfig.version == version,
+                    )
+                    .order_by(RensheProjectConfig.id)
+                )
+            ).all()
+        )
+
+    @staticmethod
+    async def _has_project_references(db, product: CertProduct) -> bool:
+        from app.domain.renshe.src.index import RensheBatchProject
+
+        if await db.scalar(
+            select(Plan.id).where(Plan.product_type == product.code).limit(1)
+        ):
+            return True
+        return (
+            await db.scalar(
+                select(RensheBatchProject.id)
+                .where(RensheBatchProject.product_id == product.id)
+                .limit(1)
+            )
+            is not None
         )
 
     async def _response(self, db, product: CertProduct, *, include_template_metadata: bool = True) -> RensheProjectResponse:
         from app.services.renshe_export_definition import export_instructions
-        version = await self.latest(db, product.id)
+        from app.domain.renshe.src.index import RensheBatchProject
+
+        rows = await self.latest_options(db, product.id)
+        configs = [row.config for row in rows]
         config = (
-            version.config
-            if version
+            configs[0]
+            if configs
             else {**default_configuration(), "occupation_name": "", "skill_level": ""}
         )
         from app.services.renshe_graduated import commitment_policy, verified_template
@@ -410,6 +481,39 @@ class RensheProjectService:
                 template = verified_template(template)
             except (BusinessException, ConflictException, StorageUnavailableException) as exc:
                 template_error = exc.message
+        options = []
+        validation_errors: list[str] = []
+        for row in rows:
+            item_config = row.config
+            errors = configuration_errors(item_config)
+            option = RensheProjectOptionResponse(
+                config_id=row.id,
+                selection_id=item_config.get("selection_id"),
+                skill_level=item_config.get("skill_level", ""),
+                export_skill_level=item_config.get("export_skill_level", ""),
+                application_types=item_config.get("application_types", []),
+                exam_types=item_config.get("exam_types", []),
+                config=RensheProjectConfiguration.model_validate(item_config),
+                admission_requirements=admission_requirements(item_config),
+                export_instructions=(
+                    None
+                    if item_config.get("qualification_rule") == "unadapted"
+                    else export_instructions(item_config)
+                ),
+                validation_errors=errors,
+            )
+            options.append(option)
+            prefix = (
+                f"{'/'.join(option.application_types) or option.skill_level}："
+                if len(rows) > 1
+                else ""
+            )
+            for error in errors:
+                text = f"{prefix}{error}"
+                if text not in validation_errors:
+                    validation_errors.append(text)
+        if not rows:
+            validation_errors = configuration_errors(config)
         return RensheProjectResponse(
             id=product.id,
             code=product.code,
@@ -417,22 +521,32 @@ class RensheProjectService:
             description=product.description,
             home_cover_url=product.home_cover_url,
             status=product.renshe_status
-            or ("available" if product.is_active and version else "draft"),
-            config_id=version.id if version else None,
-            version=version.version if version else 0,
+            or ("available" if product.is_active and rows else "draft"),
+            config_id=rows[0].id if rows else None,
+            version=rows[0].version if rows else 0,
             config=RensheProjectConfiguration.model_validate(config),
             admission_requirements=admission_requirements(config),
             export_instructions=None if config.get("qualification_rule") == "unadapted" else export_instructions(config),
-            validation_errors=configuration_errors(config),
+            validation_errors=validation_errors,
             batch_count=await db.scalar(
-                select(func.count())
+                select(func.count(func.distinct(Plan.id)))
                 .select_from(Plan)
-                .where(Plan.product_type == product.code)
+                .outerjoin(
+                    RensheBatchProject,
+                    RensheBatchProject.plan_id == Plan.id,
+                )
+                .where(
+                    (Plan.product_type == product.code)
+                    | (RensheBatchProject.product_id == product.id)
+                )
             )
             or 0,
-            review_notices=name_review_notices(product.chinese_name, config),
+            review_notices=name_review_notices(
+                product.chinese_name, config, configs=configs or None
+            ),
             commitment_template=template,
             commitment_template_error=template_error,
+            options=options,
         )
 
     async def list_projects(
@@ -459,18 +573,26 @@ class RensheProjectService:
                 CertProduct.id == product_id, CertProduct.type == "renshe").with_for_update())
             if product is None:
                 raise NotFoundException("人社报考项目")
-            latest = await self.latest(db, product.id)
-            if latest is None:
+            latest_rows = await self.latest_options(db, product.id)
+            if not latest_rows:
                 raise ConflictException("请先完善并保存人社产品草稿")
-            if data.expected_version != latest.version:
+            current_version = latest_rows[0].version
+            if data.expected_version != current_version:
                 raise ConflictException("产品配置已被其他管理员修改，请刷新后核对模板再保存")
             template = verified_template(data.commitment_template.model_dump(exclude_none=True))
-            config = deepcopy(latest.config)
-            config["commitment_template"] = template
-            version_no = latest.version
-            if config != latest.config:
+            configs = [deepcopy(row.config) for row in latest_rows]
+            for config in configs:
+                config["commitment_template"] = template
+            version_no = current_version
+            if any(config != row.config for config, row in zip(configs, latest_rows)):
                 version_no += 1
-                db.add(RensheProjectConfig(product_id=product.id, version=version_no, config=config))
+                for config in configs:
+                    db.add(RensheProjectConfig(
+                        product_id=product.id,
+                        version=version_no,
+                        option_key=_option_key(config),
+                        config=config,
+                    ))
             db.add(RensheAuditLog(actor_type="admin", actor_id=admin_id, action="project.commitment_template.update",
                 object_type="cert_product", object_id=product.id, result="succeeded",
                 summary={"version": version_no, "sha256": template["sha256"], "filename": template["filename"]}))
@@ -481,6 +603,17 @@ class RensheProjectService:
         self, data: RensheProjectWrite, *, product_id: int | None = None, admin_id: int
     ) -> RensheProjectResponse:
         from app.services.renshe_graduated import commitment_policy
+        admission_keys = (
+            "qualification_rule",
+            "occupation_name",
+            "occupation_code",
+            "skill_level",
+            "education_levels",
+            "institution_types",
+            "materials",
+            "exam_types",
+            "application_types",
+        )
         async with get_db_ctx() as db:
             product = None
             if product_id is not None:
@@ -501,29 +634,60 @@ class RensheProjectService:
                 )
                 db.add(product)
             await db.flush()
-            latest = await self.latest(db, product.id)
-            if data.selection_id is not None:
-                selection = find_selection(data.selection_id)
-                if selection is None:
-                    raise BusinessException("未找到该报考组合的资料依据，请重新选择")
-                config = selection_configuration(selection)
-                if latest is not None:
-                    config["commitment_template"] = commitment_policy(latest.config)["commitment_template"]
-            selection_changed = data.occupation_code is not None and (
-                latest is None or any(latest.config.get(key) != getattr(data, key)
-                                      for key in ("occupation_code", "skill_level"))
+            latest_rows = await self.latest_options(db, product.id)
+            latest_configs = [deepcopy(row.config) for row in latest_rows]
+            previous_template = (
+                commitment_policy(latest_configs[0])["commitment_template"]
+                if latest_configs
+                else None
             )
-            if data.selection_id is not None:
-                pass
-            elif selection_changed:
-                program = next((item for item in supported_programs()
-                                if item["occupation_code"] == data.occupation_code
-                                and item["skill_level"] == data.skill_level), None)
-                if program is None:
-                    raise BusinessException("该职业或等级尚未适配，请选择能力目录中的已适配组合")
-                config = deepcopy(program["config"])
-                if latest is not None:
-                    config["commitment_template"] = commitment_policy(latest.config)["commitment_template"]
+
+            def carry_template(config: dict) -> dict:
+                if previous_template is not None:
+                    config["commitment_template"] = deepcopy(previous_template)
+                return config
+
+            selection_ids = (
+                data.selection_ids
+                if data.selection_ids is not None
+                else ([data.selection_id] if data.selection_id is not None else None)
+            )
+            if selection_ids is not None:
+                ids = list(dict.fromkeys(selection_ids))
+                if not ids:
+                    raise BusinessException("请选择职业／工种和技能等级")
+                selections = []
+                for selection_id in ids:
+                    selection = find_selection(selection_id)
+                    if selection is None:
+                        raise BusinessException("未找到该报考组合的资料依据，请重新选择")
+                    selections.append(selection)
+                if len({item["occupation_key"] for item in selections}) != 1:
+                    raise BusinessException("同一报考项目只能包含同一个职业／工种")
+                configs: list[dict] = []
+                for selection in selections:
+                    config = selection_configuration(selection)
+                    configs.append(carry_template(config))
+            elif data.occupation_code is not None:
+                selection_changed = not latest_configs or any(
+                    latest_configs[0].get(key) != getattr(data, key)
+                    for key in ("occupation_code", "skill_level")
+                )
+                if not selection_changed:
+                    configs = latest_configs
+                else:
+                    program = next(
+                        (
+                            item
+                            for item in supported_programs()
+                            if item["occupation_code"] == data.occupation_code
+                            and item["skill_level"] == data.skill_level
+                        ),
+                        None,
+                    )
+                    if program is None:
+                        raise BusinessException("该职业或等级尚未适配，请选择能力目录中的已适配组合")
+                    configs = [carry_template(deepcopy(program["config"]))]
             elif data.config is not None:
                 config = data.config.model_dump()
                 if config.get("selection_id"):
@@ -533,54 +697,86 @@ class RensheProjectService:
                     # The legacy payload must not provide an invented source/profile.
                     config["rule_profile"] = selected
                 config["commitment_template"] = commitment_policy(config)["commitment_template"]
-                config.update(export_template="renshe_graduated_v1" if is_self_reported(config) else "renshe_registration_v1", field_mapping={}, attachment_layout="flat")
+                config.update(
+                    export_template=(
+                        "renshe_graduated_v1" if is_self_reported(config) else "renshe_registration_v1"
+                    ),
+                    field_mapping={},
+                    attachment_layout="flat",
+                )
                 if is_self_reported(config):
                     config["reporting_policy"] = default_policy()
                 else:
                     config.pop("institution_types", None)
                     config.pop("reporting_policy", None)
-            elif latest is not None:
-                config = deepcopy(latest.config)
+                configs = [config]
+            elif latest_configs:
+                configs = latest_configs
             else:
                 raise BusinessException("请选择已适配的职业／工种和技能等级")
             if "commitment_template" in data.model_fields_set:
-                config["commitment_template"] = data.commitment_template
-            errors = configuration_errors(config)
+                for config in configs:
+                    config["commitment_template"] = deepcopy(data.commitment_template)
+            errors: list[str] = []
+            for config in configs:
+                for error in configuration_errors(config):
+                    if error not in errors:
+                        errors.append(error)
             if data.status == "available" and errors:
                 raise BusinessException("项目配置不可用：" + "；".join(errors))
-            admission_changed = latest is None or any(latest.config.get(key) != config.get(key) for key in ("qualification_rule", "occupation_name", "occupation_code", "skill_level", "education_levels", "institution_types", "materials", "exam_types", "application_types"))
+            admission_changed = not latest_configs or [
+                {key: config.get(key) for key in admission_keys} for config in latest_configs
+            ] != [
+                {key: config.get(key) for key in admission_keys} for config in configs
+            ]
             if data.status == "available" and (admission_changed or product.renshe_status != "available"):
-                activation = activation_errors(config)
+                activation: list[str] = []
+                for config in configs:
+                    for error in activation_errors(config):
+                        if error not in activation:
+                            activation.append(error)
                 if activation:
                     raise BusinessException("；".join(activation))
-            elif data.status == "available" and is_self_reported(config):
+            elif data.status == "available":
                 from app.services.renshe_graduated import template_path
-                template_path(commitment_policy(config))
-            changed_fields = [
-                key
-                for key, value in config.items()
-                if latest is None or latest.config.get(key) != value
-            ]
-            if latest and data.expected_version != latest.version:
+
+                for config in configs:
+                    if not is_self_reported(config):
+                        continue
+                    policy = commitment_policy(config)
+                    if policy["commitment_template"]:
+                        template_path(policy)
+            latest_version = latest_rows[0].version if latest_rows else 0
+            if latest_rows and data.expected_version != latest_version:
                 raise ConflictException("项目配置已更新，请刷新后重试")
-            if latest and any(
-                latest.config.get(key) != config.get(key)
-                for key in ("occupation_name", "occupation_code", "skill_level", "export_skill_level", "application_types")
+            if latest_configs and any(
+                latest_configs[0].get(key) != configs[0].get(key)
+                for key in ("occupation_name", "occupation_code", "skill_level")
             ):
-                used = await db.scalar(
-                    select(Plan.id).where(Plan.product_type == product.code).limit(1)
-                )
-                if used is not None:
+                if await self._has_project_references(db, product):
                     raise BusinessException(
                         "已有关联批次的项目不能更换职业或等级，请新建项目"
                     )
-            if latest is None or latest.config != config:
-                version = RensheProjectConfig(
-                    product_id=product.id,
-                    version=(latest.version + 1 if latest else 1),
-                    config=config,
-                )
-                db.add(version)
+            if not latest_configs or latest_configs != configs:
+                version_no = latest_version + 1 if latest_configs else 1
+                for config in configs:
+                    db.add(RensheProjectConfig(
+                        product_id=product.id,
+                        version=version_no,
+                        option_key=_option_key(config),
+                        config=config,
+                    ))
+            else:
+                version_no = latest_version
+            changed_fields = (
+                [
+                    key
+                    for key, value in configs[0].items()
+                    if not latest_configs or latest_configs[0].get(key) != value
+                ]
+                if configs
+                else []
+            )
             product.chinese_name, product.description, product.home_cover_url = (
                 data.chinese_name,
                 data.description,
@@ -600,13 +796,9 @@ class RensheProjectService:
                     result="succeeded",
                     summary={
                         "status": data.status,
-                        "config": config,
+                        "config": configs[0] if configs else None,
                         "changed_fields": changed_fields,
-                        "version": (
-                            latest.version + 1 if changed_fields else latest.version
-                        )
-                        if latest
-                        else 1,
+                        "version": version_no,
                     },
                 )
             )
@@ -624,9 +816,7 @@ class RensheProjectService:
                 raise NotFoundException("人社报考项目")
             if (
                 product.renshe_status != "draft"
-                or await db.scalar(
-                    select(Plan.id).where(Plan.product_type == product.code).limit(1)
-                )
+                or await self._has_project_references(db, product)
                 or await db.scalar(
                     select(Order.id).where(Order.product_type == product.code).limit(1)
                 )
@@ -674,11 +864,13 @@ class RensheProjectService:
             raise NotFoundException("人社报考项目")
         if not product.is_active or product.renshe_status != "available":
             raise BusinessException("仅可用项目可以创建或更新批次配置")
-        version = (
-            await db.get(RensheProjectConfig, config_id)
-            if config_id
-            else await cls.latest(db, product.id)
-        )
+        if config_id:
+            version = await db.get(RensheProjectConfig, config_id)
+        else:
+            latest = await cls.latest_options(db, product.id)
+            if len(latest) != 1:
+                raise BusinessException("该项目包含多个申报类型，请选择具体报考组合")
+            version = latest[0] if latest else None
         if version is None or version.product_id != product.id:
             raise BusinessException("项目配置版本归属不一致")
         errors = configuration_errors(version.config)

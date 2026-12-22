@@ -48,18 +48,28 @@ async def test_pending_choice_saves_empty_technical_rules_and_cannot_enable_or_b
 
 
 @pytest.mark.asyncio
-async def test_adapted_six_materials_and_batch_type_cannot_be_reselected(isolated, monkeypatch):
+async def test_adapted_six_materials_and_existing_batch_keeps_snapshot_when_options_expand(isolated, monkeypatch):
     project, batch = await graduated_batch(isolated, monkeypatch)
     kinds = {item.kind for item in project.config.materials}
     assert kinds == {"id_card_front", "id_card_back", "registration_portrait", "graduation_certificate", "education_report", "commitment_letter"}
     assert "report" in review_checks(batch.renshe_config) and "employment" not in review_checks(batch.renshe_config)
     assert not any("社保证明" in path for path in project.export_instructions["example_paths"])
     frozen = batch.renshe_config.copy()
-    with pytest.raises(BusinessException, match="不能更换"):
-        await RensheProjectService().save(RensheProjectWrite(
-            chinese_name=project.chinese_name, expected_version=project.version,
-            selection_id="information_security:4:工龄型", status="draft",
-        ), product_id=project.id, admin_id=1)
+    updated = await RensheProjectService().save(RensheProjectWrite(
+        chinese_name=project.chinese_name, expected_version=project.version,
+        selection_ids=[
+            "information_security:4:工龄型",
+            "information_security:4:复合型",
+            "information_security:4:学历型",
+        ],
+        status="available",
+    ), product_id=project.id, admin_id=1)
+    assert {item.selection_id for item in updated.options} == {
+        "information_security:4:工龄型",
+        "information_security:4:复合型",
+        "information_security:4:学历型",
+    }
+    assert updated.commitment_template == project.commitment_template
     assert batch.renshe_config == frozen
 
 

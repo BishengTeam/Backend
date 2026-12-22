@@ -4,7 +4,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.plan import PlanCreate
+from app.schemas.renshe_project import RensheProjectWrite
 from app.api.admin.plans import MultiProjectUpdate
+from app.services.certification_journey import CertificationJourneyService
 from app.services.plan import PlanService
 from app.services.renshe_project import RensheProjectService
 from tests.unit.test_renshe_projects import isolated as _isolated, project_data
@@ -76,3 +78,64 @@ async def test_admin_list_keeps_batch_when_all_projects_are_disabled(isolated):
 
     rows = await PlanService().list_renshe_plans()
     assert batch.id in {item.id for item in rows}
+
+
+@pytest.mark.asyncio
+async def test_batch_expands_all_project_options_and_catalog_exposes_candidate_choice(isolated):
+    now = datetime.now(timezone.utc)
+    project = await RensheProjectService().save(
+        RensheProjectWrite(
+            chinese_name="信息安全管理员四级",
+            selection_ids=[
+                "information_security:4:工龄型",
+                "information_security:4:复合型",
+                "information_security:4:学历型",
+            ],
+            status="available",
+        ),
+        admin_id=1,
+    )
+    batch = await PlanService().create_renshe_multi_batch(
+        PlanCreate(
+            name="信息安全四级批次",
+            apply_start=now,
+            apply_end=now + timedelta(days=10),
+            exam_date=now + timedelta(days=20),
+            capacity=50,
+            confirm_holiday=True,
+            exam_location="测试考点",
+            description="测试报名说明",
+            contact_name="老师",
+            contact_phone="13800138000",
+            projects=[
+                {"product_id": project.id, "price_cents": 18000, "sort_order": 0}
+            ],
+        ),
+        admin_id=1,
+    )
+    assert len(batch.projects) == 3
+    assert {item.skill_level for item in batch.projects} == {"中级工"}
+    assert {item.application_type for item in batch.projects} == {
+        "工龄型",
+        "复合型",
+        "学历型",
+    }
+    assert {item.config_id for item in batch.projects} == {
+        item.config_id for item in project.options
+    }
+    assert {item.price_cents for item in batch.projects} == {18000}
+
+    await PlanService().publish_plan(batch.id, None, admin_id=1, multi_only=True)
+    async with isolated.db() as db:
+        catalog = await CertificationJourneyService().catalog_in_db(db, "renshe")
+    entries = [
+        item for item in catalog["batches"] if item["plan_id"] == batch.id
+    ]
+    assert len(entries) == 3
+    assert {item["application_type"] for item in entries} == {
+        "工龄型",
+        "复合型",
+        "学历型",
+    }
+    assert len({item["batch_project_id"] for item in entries}) == 3
+    assert all(item["can_apply"] for item in entries)

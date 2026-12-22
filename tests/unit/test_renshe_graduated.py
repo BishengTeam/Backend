@@ -389,7 +389,7 @@ def test_policy_activation_and_templates_never_assume_client_approval(
     monkeypatch.setattr(settings, "RENSHE_TEMPLATE_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "RENSHE_COMMITMENT_TEMPLATE_DIR", str(tmp_path / "uploaded"))
     assert activation_errors(default_configuration())
-    assert activation_errors(graduated_configuration())
+    assert activation_errors(graduated_configuration()) == []
     with pytest.raises(BusinessException):
         save_template("template.pdf", b"wrong-format")
     with pytest.raises(BusinessException):

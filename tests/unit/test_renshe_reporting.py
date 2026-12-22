@@ -34,7 +34,7 @@ from app.services.renshe_reporting import (
 )
 from app.services.renshe_review import RensheReviewService
 from tests.unit.test_renshe_graduated import draft_payload, graduated_batch, uploads
-from tests.unit.test_renshe_projects import isolated as _isolated
+from tests.unit.test_renshe_projects import create_batch, isolated as _isolated
 
 isolated = _isolated
 
@@ -197,7 +197,7 @@ async def test_fixed_rows_ignore_old_export_mapping_and_keep_actual_data(
 
 
 @pytest.mark.asyncio
-async def test_project_enable_requires_only_business_fields_and_commitment_file(
+async def test_project_enable_requires_only_business_fields_and_template_is_optional(
     isolated, monkeypatch
 ):
     project, _ = await graduated_batch(isolated, monkeypatch)
@@ -226,17 +226,38 @@ async def test_project_enable_requires_only_business_fields_and_commitment_file(
     )
     assert updated.config.reporting_policy == {"contract_version": 2}
     config["commitment_template"] = None
-    with pytest.raises(BusinessException, match="承诺书"):
-        await RensheProjectService().save(
-            RensheProjectWrite(
-                chinese_name=project.chinese_name,
-                expected_version=updated.version,
-                status="available",
-                config=config,
-            ),
-            product_id=project.id,
-            admin_id=1,
-        )
+    without_template = await RensheProjectService().save(
+        RensheProjectWrite(
+            chinese_name=project.chinese_name,
+            expected_version=updated.version,
+            status="available",
+            config=config,
+        ),
+        product_id=project.id,
+        admin_id=1,
+    )
+    assert without_template.status == "available"
+    assert without_template.commitment_template is None
+    assert without_template.validation_errors == []
+
+
+@pytest.mark.asyncio
+async def test_candidate_reporting_options_allow_missing_commitment_template(isolated):
+    project = await RensheProjectService().save(
+        RensheProjectWrite(
+            chinese_name="无承诺书模板项目",
+            selection_id="information_security:4:学历型",
+            status="available",
+        ),
+        admin_id=1,
+    )
+    batch = await create_batch(project)
+    async with isolated.db() as db:
+        plan = await db.get(Plan, batch.id)
+        contract = await resolve_contract(db, plan, project.config_id)
+    assert contract["config"]["reporting_policy"]["commitment_template"] is None
+    options = public_options(contract, contract["config"])
+    assert options["commitment_template"] is None
 
 
 @pytest.mark.asyncio

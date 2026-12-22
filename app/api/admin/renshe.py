@@ -136,9 +136,9 @@ async def update_project(project_id: int, body: RensheProjectWrite, admin=Depend
 def assert_project_selection_payload(body: RensheProjectWrite, *, creating: bool) -> None:
     # Config JSON is a persisted snapshot, never an operator-authored rules API.
     if body.config is not None or body.occupation_code is not None or body.skill_level is not None:
-        raise BusinessException("请更新后台并提交职业／工种、等级及申报类型的组合标识，不能提交底层配置")
-    if creating and body.selection_id is None:
-        raise BusinessException("请选择职业／工种、技能等级和申报类型")
+        raise BusinessException("请更新后台并提交职业／工种、技能等级的组合标识，不能提交底层配置")
+    if creating and body.selection_id is None and body.selection_ids is None:
+        raise BusinessException("请选择职业／工种、技能等级")
 
 
 @router.delete("/projects/{project_id}")

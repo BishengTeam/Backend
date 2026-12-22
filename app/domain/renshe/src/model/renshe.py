@@ -109,11 +109,11 @@ class RensheApplication(Base, TimestampMixin):
 
 
 class RensheBatchProject(Base, TimestampMixin):
-    """人社多项目批次：一个批次下允许多个报考项目及批次级价格。"""
+    """人社批次报考选项：同一项目可展开多个申报类型快照并共享价格。"""
 
     __tablename__ = "renshe_batch_project"
     __table_args__ = (
-        UniqueConstraint("plan_id", "product_id", name="uq_renshe_batch_project"),
+        UniqueConstraint("plan_id", "config_id", name="uq_renshe_batch_project_config"),
         Index("ix_renshe_batch_project_plan", "plan_id", "is_active"),
         CheckConstraint("price_cents >= 0", name="ck_renshe_batch_project_price"),
         CheckConstraint("sort_order >= 0", name="ck_renshe_batch_project_sort"),

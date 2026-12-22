@@ -126,17 +126,18 @@ async def test_correction_preserves_first_submission_china_date(eligible):
 
 
 @pytest.mark.asyncio
-async def test_five_only_accepts_employment_type_and_still_requires_template(isolated):
+async def test_five_only_accepts_employment_type_and_template_is_optional(isolated):
     service = RensheProjectService()
     with pytest.raises(BusinessException, match="未找到"):
         await service.save(RensheProjectWrite(chinese_name="无类型不可选", selection_id="information_security:5:无类型"), admin_id=1)
     draft = await service.save(RensheProjectWrite(chinese_name="五级工龄", selection_id="information_security:5:工龄型"), admin_id=1)
     assert draft.config.qualification_rule == LEVEL_FIVE_RULE
-    assert draft.validation_errors and all("承诺书" in error for error in draft.validation_errors)
-    with pytest.raises(BusinessException, match="承诺书"):
-        await service.save(RensheProjectWrite(chinese_name=draft.chinese_name, selection_id=draft.config.selection_id,
-                                            status="available", expected_version=draft.version), product_id=draft.id, admin_id=1)
-    assert any("承诺书" in error for error in activation_errors(draft.config.model_dump()))
+    assert draft.validation_errors == []
+    ready = await service.save(RensheProjectWrite(chinese_name=draft.chinese_name, selection_id=draft.config.selection_id,
+                                        status="available", expected_version=draft.version), product_id=draft.id, admin_id=1)
+    assert ready.status == "available"
+    assert ready.commitment_template is None
+    assert activation_errors(draft.config.model_dump()) == []
 
 
 @pytest.mark.asyncio

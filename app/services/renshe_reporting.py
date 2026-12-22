@@ -157,7 +157,6 @@ async def resolve_contract(db, plan, config_id: int | None = None) -> dict:
     from app.models.renshe_project import RensheProjectConfig
     from app.services.renshe_graduated import (
         is_self_reported,
-        template_path,
         commitment_policy,
     )
     from app.services.renshe_project import batch_configuration
@@ -185,13 +184,15 @@ async def resolve_contract(db, plan, config_id: int | None = None) -> dict:
     row = row or await db.scalar(
         select(RensheProjectConfig)
         .where(RensheProjectConfig.product_id == product.id)
-        .order_by(RensheProjectConfig.version.desc())
+        .order_by(
+            RensheProjectConfig.version.desc(),
+            RensheProjectConfig.id.asc(),
+        )
         .limit(1)
     )
     if row is None:
-        raise ConflictException("项目尚未上传承诺书模板，请联系管理员")
+        raise ConflictException("项目尚未配置报考规则，请联系管理员")
     policy = commitment_policy(row.config)
-    template_path(policy)
     return {"config_id": row.id, "config": {**row.config, "reporting_policy": policy}}
 
 

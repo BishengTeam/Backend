@@ -112,9 +112,12 @@ def policy_errors(policy: dict) -> list[str]:
     if not isinstance(policy, dict):
         return ["报送口径配置格式无效"]
     errors = []
-    template = policy.get("commitment_template", {})
+    template = policy.get("commitment_template")
+    # 承诺书空白模板按业务要求为可选配置；未配置不影响保存和启用。
+    if template is None:
+        return errors
     if not isinstance(template, dict):
-        template = {}
+        return ["承诺书模板配置格式无效"]
     filename = str(template.get("filename", ""))
     if (
         not filename
@@ -172,10 +175,12 @@ def activation_errors(config: dict) -> list[str]:
     expected = selection_configuration(selected) if selected and selected["adapted"] else None
     if expected is None or config.get("materials") != expected["materials"] or config.get("qualification_rule") != expected["qualification_rule"]:
         return ["批次资格规则或材料与所选报考组合不一致，请重新选择对应项目配置；历史批次保持原要求"]
-    try:
-        template_path(commitment_policy(config))
-    except ConflictException as exc:
-        return [exc.message]
+    policy = commitment_policy(config)
+    if policy["commitment_template"]:
+        try:
+            template_path(policy)
+        except ConflictException as exc:
+            return [exc.message]
     return []
 
 

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy import delete
 
 from app.domain.renshe.src.index import RensheApplication, RensheBatchProject
@@ -177,24 +177,36 @@ async def _validated_project_rows(db: AsyncSession, inputs) -> list[dict]:
             raise BusinessException(f"项目已下架：{product.chinese_name}")
         if getattr(product, "renshe_status", None) != "available":
             raise BusinessException(f"项目尚未启用报名：{product.chinese_name}")
-        config = await db.scalar(
-            select(RensheProjectConfig)
-            .where(RensheProjectConfig.product_id == product.id)
-            .order_by(RensheProjectConfig.version.desc())
-            .limit(1)
+        version = await db.scalar(
+            select(func.max(RensheProjectConfig.version)).where(
+                RensheProjectConfig.product_id == product.id
+            )
         )
-        if config is None:
+        configs = list(
+            (
+                await db.scalars(
+                    select(RensheProjectConfig)
+                    .where(
+                        RensheProjectConfig.product_id == product.id,
+                        RensheProjectConfig.version == version,
+                    )
+                    .order_by(RensheProjectConfig.id)
+                )
+            ).all()
+        ) if version is not None else []
+        if not configs:
             raise BusinessException(f"项目尚未配置规则：{product.chinese_name}")
-        payload = (config.config or {})
-        rows.append({
-            "product": product,
-            "config": config,
-            "price_cents": item.price_cents,
-            "sort_order": item.sort_order,
-            "occupation_name": payload.get("occupation_name"),
-            "occupation_code": payload.get("occupation_code"),
-            "skill_level": payload.get("skill_level"),
-        })
+        for config in configs:
+            payload = config.config or {}
+            rows.append({
+                "product": product,
+                "config": config,
+                "price_cents": item.price_cents,
+                "sort_order": item.sort_order,
+                "occupation_name": payload.get("occupation_name"),
+                "occupation_code": payload.get("occupation_code"),
+                "skill_level": payload.get("skill_level"),
+            })
     return rows
 
 
@@ -249,6 +261,11 @@ async def project_response_rows(db: AsyncSession, plan_id: int) -> list[dict]:
                 getattr(product, "renshe_status", None) if product else None
             ),
             "skill_level": project.skill_level,
+            "application_type": (
+                (config.config.get("application_types") or [None])[0]
+                if config and config.config
+                else None
+            ),
             "config_id": project.config_id,
             "config": config.config if config else None,
             "price_cents": project.price_cents,

@@ -45,6 +45,7 @@ class RensheProjectWrite(BaseModel):
     # Select an adapted occupation/level; all other rules come from the server.
     occupation_code: str | None = Field(None, max_length=160)
     selection_id: str | None = Field(None, max_length=100)
+    selection_ids: list[str] | None = Field(None, min_length=1, max_length=20)
     skill_level: str | None = Field(None, max_length=32)
     commitment_template: dict | None = None
     # Compatibility for older clients. Omission preserves an existing project.
@@ -53,6 +54,13 @@ class RensheProjectWrite(BaseModel):
 
     @model_validator(mode="after")
     def paired_selection(self):
+        if self.selection_ids is not None and (
+            self.selection_id is not None
+            or self.config is not None
+            or self.occupation_code is not None
+            or self.skill_level is not None
+        ):
+            raise ValueError("报考组合标识不能与完整配置或旧版选择同时提交")
         if self.selection_id is not None and (self.config is not None or self.occupation_code is not None or self.skill_level is not None):
             raise ValueError("报考组合标识不能与完整配置或旧版选择同时提交")
         if (self.occupation_code is None) != (self.skill_level is None):
@@ -67,6 +75,19 @@ class RensheProjectWrite(BaseModel):
         if not value.strip():
             raise ValueError("项目名称不能为空")
         return value.strip()
+
+
+class RensheProjectOptionResponse(BaseModel):
+    config_id: int | None = None
+    selection_id: str | None = None
+    skill_level: str = ""
+    export_skill_level: str = ""
+    application_types: list[str] = Field(default_factory=list)
+    exam_types: list[str] = Field(default_factory=list)
+    config: RensheProjectConfiguration
+    admission_requirements: dict = Field(default_factory=dict)
+    export_instructions: dict | None = None
+    validation_errors: list[str] = Field(default_factory=list)
 
 
 class RensheProjectResponse(BaseModel):
@@ -86,6 +107,7 @@ class RensheProjectResponse(BaseModel):
     review_notices: list[str] = Field(default_factory=list)
     commitment_template: dict | None = None
     commitment_template_error: str | None = None
+    options: list[RensheProjectOptionResponse] = Field(default_factory=list)
 
 
 class RensheCommitmentTemplateReference(BaseModel):
