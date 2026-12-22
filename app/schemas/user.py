@@ -98,7 +98,9 @@ class UserProfileUpdate(BaseModel):
 
 class RealnameSubmit(BaseModel):
     """提交/修改实名认证信息"""
-    user_type: Literal["student"] = Field("student", description="首版固定为 student")
+    user_type: Literal["student", "enterprise", "social"] = Field(
+        "student", description="用户类型：student=院校学生 / enterprise=企业职工 / social=社会人员"
+    )
     last_name_zh: str | None = Field(None, max_length=32, description="姓")
     first_name_zh: str | None = Field(None, max_length=32, description="名")
     last_name_en: str | None = Field(None, max_length=64, description="拼音姓")
@@ -113,7 +115,7 @@ class RealnameSubmit(BaseModel):
 
 
 class RealnameResponse(BaseModel):
-    user_type: Literal["student"] | None = None
+    user_type: Literal["student", "enterprise", "social"] | None = None
     last_name_zh: str | None = None
     first_name_zh: str | None = None
     last_name_en: str | None = None

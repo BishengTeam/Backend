@@ -315,18 +315,20 @@ class AuthSystemTests(unittest.TestCase):
                 ethnicity="汉族",
             )
 
-    def test_realname_submit_rejects_enterprise_type(self):
+    def test_realname_submit_accepts_three_candidate_types_and_rejects_unknown(self):
+        payload = {
+            "real_name": "李四",
+            "id_card_number": "11010519491231002X",
+            "id_card_front_oss": "front-key",
+            "id_card_back_oss": "back-key",
+            "avatar_oss": "portrait-key",
+            "political_status": "群众",
+            "ethnicity": "汉族",
+        }
+        for user_type in ("student", "enterprise", "social"):
+            self.assertEqual(RealnameSubmit(user_type=user_type, **payload).user_type, user_type)
         with self.assertRaises(PydanticValidationError):
-            RealnameSubmit(
-                user_type="enterprise",
-                real_name="李四",
-                id_card_number="11010519491231002X",
-                id_card_front_oss="front-key",
-                id_card_back_oss="back-key",
-                avatar_oss="portrait-key",
-                political_status="群众",
-                ethnicity="汉族",
-            )
+            RealnameSubmit(user_type="unknown", **payload)
 
     # --- JWT / Security ---
 

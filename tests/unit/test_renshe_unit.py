@@ -244,7 +244,7 @@ def test_commitment_docx_extension_is_safe_for_frozen_batch_configs():
     assert ".docx" in requirement["extensions"]
 
 
-def test_enterprise_identity_type_and_admin_certification_edits_are_rejected():
+def test_realname_identity_type_accepts_three_categories_and_rejects_unknown():
     payload = {
         "user_type": "enterprise",
         "last_name_zh": "张",
@@ -257,8 +257,10 @@ def test_enterprise_identity_type_and_admin_certification_edits_are_rejected():
         "political_status": "群众",
         "ethnicity": "汉族",
     }
+    for user_type in ("student", "enterprise", "social"):
+        assert RealnameSubmit.model_validate({**payload, "user_type": user_type}).user_type == user_type
     with pytest.raises(ValidationError):
-        RealnameSubmit.model_validate(payload)
+        RealnameSubmit.model_validate({**payload, "user_type": "other"})
     with pytest.raises(ValidationError, match="extra_forbidden"):
         AdminProfileUpdate.model_validate({"identity_status": "verified"})
 

@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 
 router = APIRouter(
-    prefix="/cert-products/consultation-groups", tags=["管理后台-批次咨询群"]
+    prefix="/cert-products/consultation-groups", tags=["管理后台-负责老师微信"]
 )
 _service = ConsultationGroupService()
 
@@ -36,7 +36,7 @@ async def require_batch_permission(
 @router.get(
     "/{plan_id}",
     response_model=APIResponse[ConsultationGroupAdminResponse | ConsultationGroupEmptyResponse],
-    summary="读取批次咨询群配置",
+    summary="读取负责老师微信配置",
 )
 async def get_consultation_group(
     plan_id: int = Path(..., ge=1),
@@ -48,8 +48,8 @@ async def get_consultation_group(
 @router.put(
     "/{plan_id}",
     response_model=APIResponse[ConsultationGroupAdminResponse | ConsultationGroupEmptyResponse],
-    summary="更新批次咨询群配置",
-    description="替换或移除当前批次咨询群；使用 version 做并发更新校验。",
+    summary="更新负责老师微信配置",
+    description="上传或移除当前批次负责老师个人微信二维码及说明；不设到期自动隐藏；使用 version 做并发更新校验。",
 )
 async def update_consultation_group(
     body: ConsultationGroupUpdate,

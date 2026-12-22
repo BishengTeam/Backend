@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class ConsultationGroupUserResponse(BaseModel):
+    """负责老师个人微信二维码与说明（沿用历史表名/字段以兼容既有客户端）。"""
+
     qrcode_url: str
     join_instructions: str | None = None
     expires_at: datetime | None = None

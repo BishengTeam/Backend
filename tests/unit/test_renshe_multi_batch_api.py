@@ -139,3 +139,10 @@ async def test_batch_expands_all_project_options_and_catalog_exposes_candidate_c
     }
     assert len({item["batch_project_id"] for item in entries}) == 3
     assert all(item["can_apply"] for item in entries)
+    # 考生看到的是该等级下的具体申报条件；每个条件保留服务端判定的类型与报考组合。
+    conditions = entries[0]["conditions"]
+    assert len(conditions) == 3
+    assert {item["application_type"] for item in conditions} == {"工龄型", "复合型", "学历型"}
+    assert {item["batch_project_id"] for item in conditions} == {item["batch_project_id"] for item in entries}
+    assert all(item["short_label"] and item["condition"] for item in conditions)
+    assert all(item["conditions"] == conditions for item in entries)

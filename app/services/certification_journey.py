@@ -32,6 +32,87 @@ def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+CONDITION_LABELS = {
+    "work_10": "累计工作满10年",
+    "skill_4_work_4": "四级证书后工作满4年",
+    "title_work_1": "初级职称后工作满1年",
+    "skill_4_degree": "四级证书 + 专科及以上毕业",
+    "technical_senior": "技工院校高级工班及以上毕业",
+    "evaluated_college": "经评估论证院校专科及以上毕业",
+}
+
+
+def _short_condition_label(path_id, application_type, condition):
+    if path_id in CONDITION_LABELS:
+        return CONDITION_LABELS[path_id]
+    condition = condition or ""
+    if application_type == "工龄型":
+        if "年满16周岁" in condition:
+            return "年满16周岁并从事相关工作"
+        for years in (10, 5, 4, 3, 1):
+            if f"工作满{years}年" in condition:
+                return f"累计工作满{years}年"
+    if application_type == "复合型":
+        if "五级" in condition:
+            return "五级证书后工作满3年"
+        if "初级职称" in condition:
+            return "初级职称后工作满1年"
+        if "四级" in condition and "学历" not in condition:
+            return "四级证书相关条件"
+        if "四级" in condition:
+            return "四级证书 + 学历"
+    if application_type == "学历型":
+        if "高级工班" in condition:
+            return "技工院校高级工班及以上毕业"
+        if "评估论证" in condition:
+            return "经评估论证院校毕业"
+        return "相关专业毕业（含在读应届）"
+    return application_type or "申报条件"
+
+
+def _renshe_conditions(entries, configs):
+    """Build the concrete-condition choices for one subject + skill level.
+
+    Each choice keeps the server-resolved application type and batch project so the
+    candidate chooses a real admission condition instead of guessing a type label.
+    """
+    choices = {}
+    for item in entries:
+        batch_project_id = item.get("batch_project_id")
+        config = configs.get((item["id"], batch_project_id or 0), {}) if item["id"] else {}
+        profile = config.get("rule_profile") or {}
+        paths = profile.get("admission_paths") or []
+        if paths:
+            for branch in paths:
+                path_id = branch.get("id")
+                key = f"{batch_project_id}:{path_id}"
+                choices[key] = {
+                    "id": key,
+                    "path_id": path_id,
+                    "short_label": _short_condition_label(path_id, branch.get("type") or item.get("application_type"), branch.get("condition")),
+                    "condition": branch.get("condition") or "",
+                    "application_type": branch.get("type") or item.get("application_type"),
+                    "batch_project_id": batch_project_id,
+                }
+            continue
+        conditions = profile.get("source_conditions") or []
+        application_type = item.get("application_type")
+        if not conditions:
+            # Historical/unadapted entries still expose a single confirmable option.
+            conditions = [application_type or "符合本批次报考条件"]
+        for index, condition in enumerate(conditions):
+            key = f"{batch_project_id}:{application_type or 'default'}:{index}"
+            choices[key] = {
+                "id": key,
+                "path_id": None,
+                "short_label": _short_condition_label(None, application_type, condition),
+                "condition": condition,
+                "application_type": application_type,
+                "batch_project_id": batch_project_id,
+            }
+    return list(choices.values())
+
+
 def content_scope(vendor, plan_id=None):
     return f"{vendor}:{plan_id}" if plan_id else vendor
 
@@ -87,6 +168,7 @@ class CertificationJourneyService:
         h3c = {item.plan_id: item for item in (await db.scalars(select(H3cExamBatch).where(H3cExamBatch.plan_id.in_(ids)))).all()} if vendor == "h3c" and ids else {}
         nisp = {item.plan_id: item for item in (await db.scalars(select(NispExamBatch).where(NispExamBatch.plan_id.in_(ids)))).all()} if vendor == "nisp" and ids else {}
         result = []
+        renshe_entry_configs = {}
         for plan in plans:
             batch = h3c.get(plan.id) if vendor == "h3c" else nisp.get(plan.id) if vendor == "nisp" else None
             if vendor in {"h3c", "nisp"} and batch is None:
@@ -114,6 +196,7 @@ class CertificationJourneyService:
                 for bp, prod in projects:
                     config = await db.get(RensheProjectConfig, bp.config_id) if bp.config_id else None
                     config_data = (config.config if config else {}) or {}
+                    renshe_entry_configs[(plan.id, bp.id)] = config_data
                     supported = config_data.get("qualification_rule") in {
                         "related_major_graduated_degree_v1",
                         "documented_employment_v1",
@@ -179,6 +262,7 @@ class CertificationJourneyService:
             supported = True
             if vendor == "renshe":
                 config = plan.renshe_config or {}
+                renshe_entry_configs[(plan.id, 0)] = config
                 supported = config.get("qualification_rule") in {"related_major_graduated_degree_v1", "documented_employment_v1", "level_five_employment_v1", "level_three_v1"} and config.get("reporting_policy", {}).get("contract_version") == 2
             # v2: H3C 统一从产品级读取（批次级三列已废弃同步）
             # 用已加载的 products 列表按 code 匹配，匹配不到 fallback 批次级
@@ -191,6 +275,15 @@ class CertificationJourneyService:
                 "can_apply": bool(supported and plan.status == "published" and start and end and start <= now < end and remaining != 0),
                 "level": batch.level if vendor == "nisp" else None, "skill_level": plan.skill_level if vendor == "renshe" else None,
                 "application_type": plan.application_type if vendor == "renshe" else None, "prices": prices})
+        if vendor == "renshe":
+            groups = {}
+            for item in result:
+                key = (item["id"], item["subject_id"], item.get("skill_level") or "")
+                groups.setdefault(key, []).append(item)
+            for entries in groups.values():
+                conditions = _renshe_conditions(entries, renshe_entry_configs)
+                for item in entries:
+                    item["conditions"] = conditions
         return {"vendor": vendor, "title": LABELS[vendor], "introduction": DEFAULT_TEXT[vendor],
             "subjects": [{"id": item.code, "name": item.chinese_name or item.name, "description": item.description} for item in products], "batches": jsonable_encoder(result)}
 
@@ -620,4 +713,4 @@ async def user_journey(vendor, registration_id, user_id):
             "stages": journey_stages(vendor), "progress": state,
             "refund": refund_info,
             "reason": reason, "apply_end": plan.apply_end, "proof_due_at": due, "correction_due_at": correction_due,
-            "events": events, "contact": contacts, "consultation_group": group, "group_message": "咨询群按核账及批次有效期开放；暂不可查看时可联系管理员。"})
+            "events": events, "contact": contacts, "consultation_group": group, "group_message": "负责老师微信在报名资格核验通过后展示；暂不可查看时可联系管理员。"})

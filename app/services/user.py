@@ -423,7 +423,7 @@ class UserService:
                 }
 
             if existing_realname:
-                existing_realname.user_type = "student"
+                existing_realname.user_type = data.user_type
                 existing_realname.real_name = real_name
                 existing_realname.last_name_zh = data.last_name_zh
                 existing_realname.first_name_zh = data.first_name_zh
@@ -448,7 +448,7 @@ class UserService:
             else:
                 existing_realname = UserRealname(
                     user_id=user_id,
-                    user_type="student",
+                    user_type=data.user_type,
                     real_name=real_name,
                     last_name_zh=data.last_name_zh,
                     first_name_zh=data.first_name_zh,

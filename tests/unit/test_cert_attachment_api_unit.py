@@ -47,3 +47,34 @@ def test_attachment_url_accepts_generated_media_key():
     assert AttachmentCreate(
         vendor="sangfor", title="材料", file_url="/api/media/cert-attachments/1a2b3c.gif"
     ).file_url.endswith(".gif")
+
+
+class _Rows:
+    def all(self):
+        return []
+
+
+class _QueryDb:
+    def __init__(self):
+        self.statement = None
+
+    async def scalars(self, statement):
+        self.statement = statement
+        return _Rows()
+
+
+@pytest.mark.asyncio
+async def test_renshe_plan_attachments_do_not_inherit_vendor_level_files():
+    from app.services.cert_attachment import list_plan_attachments
+
+    renshe = _QueryDb()
+    await list_plan_attachments(renshe, "renshe", 7)
+    renshe_sql = str(renshe.statement.compile(compile_kwargs={"literal_binds": True}))
+    assert "cert_attachment.plan_id = 7" in renshe_sql
+    assert "cert_attachment.plan_id IS NULL" not in renshe_sql
+
+    sangfor = _QueryDb()
+    await list_plan_attachments(sangfor, "sangfor", 7)
+    sangfor_sql = str(sangfor.statement.compile(compile_kwargs={"literal_binds": True}))
+    assert "cert_attachment.plan_id = 7" in sangfor_sql
+    assert "cert_attachment.plan_id IS NULL" in sangfor_sql

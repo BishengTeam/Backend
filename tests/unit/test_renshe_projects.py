@@ -642,3 +642,37 @@ async def test_audit_is_read_only_and_separates_unconfirmed_history(
     assert report["manual_reconciliation_plan_ids"] == [uncertain.id]
     async with isolated.db() as db:
         assert await db.scalar(select(func.count()).select_from(Plan)) == count_before
+
+
+@pytest.mark.asyncio
+async def test_disabled_project_delete_archives_and_preserves_historical_batch(isolated):
+    from app.models.cert_product import CertProduct
+
+    service = RensheProjectService()
+    project = await service.save(
+        RensheProjectWrite(
+            chinese_name="已停用可归档项目",
+            selection_id="information_security:4:工龄型",
+            status="available",
+        ),
+        admin_id=1,
+    )
+    batch = await create_batch(project)
+    disabled = await service.save(
+        RensheProjectWrite(
+            chinese_name=project.chinese_name,
+            selection_id="information_security:4:工龄型",
+            status="disabled",
+            expected_version=project.version,
+        ),
+        product_id=project.id,
+        admin_id=1,
+    )
+    assert disabled.status == "disabled"
+    await service.delete(project.id, admin_id=1)
+    assert project.id not in {item.id for item in await service.list_projects()}
+    async with isolated.db() as db:
+        product = await db.get(CertProduct, project.id)
+        assert product is not None
+        assert product.renshe_status == "archived" and product.is_active is False
+        assert await db.get(Plan, batch.id) is not None

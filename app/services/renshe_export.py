@@ -159,7 +159,7 @@ def build_registration_row(candidate: ExportCandidate, plan: Plan) -> list[objec
     validate_reporting(info, {}, config=config)
     title = (form.get("qualification_info") or {}).get("title_certificate") or {}
     values = [realname.get("real_name"), realname.get("gender"), realname.get("birth_date"),
-              "居民身份证", realname.get("id_card_number"), "社会人员",
+              "居民身份证", realname.get("id_card_number"), info.get("candidate_source") or "社会人员",
               EDUCATIONS.get((form.get("qualification_info") or {}).get("cultural_education") or education.get("education")), info.get("ethnicity"), info.get("political_status"),
               form.get("contact_phone"), form.get("mailing_address"), info.get("work_unit"), info.get("occupation_status"),
               config["occupation_name"], config["export_skill_level"], title.get("major"), "初级职称" if title else None, report_date(info, {"work_date_required": config.get("application_types") != ["学历型"]}), float(info["occupation_years"]),

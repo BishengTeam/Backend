@@ -102,6 +102,10 @@ class RensheReportingInfo(BaseModel):
     occupation_years: Decimal | None = Field(None, ge=0, max_digits=6, decimal_places=2)
     work_unit: str | None = Field(None, max_length=128)
     social_insurance_unit: str | None = Field(None, max_length=128)
+    # 问卷星 24 题蓝本新增的报名信息；可选以兼容历史报名版本。
+    candidate_source: Literal["院校学生", "企业职工", "社会人员"] | None = None
+    social_security_type: Literal["城乡居民", "企业职工", "机关事业单位"] | None = None
+    appraisal_type: Literal["初次鉴定", "晋级", "免考"] | None = None
 
     @field_validator("work_start_date", "enrollment_date")
     @classmethod

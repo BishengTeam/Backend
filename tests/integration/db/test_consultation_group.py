@@ -97,23 +97,30 @@ async def test_consultation_group_crud_visibility_and_version(context):
             ),
         )
 
-    expired = await service.update(
+    refreshed = await service.update(
         plan_id=plan.id,
         admin_id=9,
         data=ConsultationGroupUpdate(
-            qrcode_url="/api/media/consultation.png",
+            qrcode_url="/api/media/teacher-wechat.png",
+            join_instructions="请添加负责老师微信",
+            # 旧客户端可能仍提交 expires_at；负责老师个人微信不设到期自动隐藏。
             expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
             version=1,
         ),
     )
-    assert expired.status == "expired"
+    assert refreshed.status == "configured"
+    assert refreshed.expires_at is None
+    assert refreshed.qrcode_url == "/api/media/teacher-wechat.png"
 
     async with db_ctx() as db:
-        assert await service.get_user_group(
+        visible_after = await service.get_user_group(
             db,
             plan=plan,
             registration_status="pending_initial_review",
-        ) is None
+        )
+        assert visible_after is not None
+        assert visible_after.qrcode_url == "/api/media/teacher-wechat.png"
+        assert visible_after.expires_at is None
 
     removed = await service.update(
         plan_id=plan.id,

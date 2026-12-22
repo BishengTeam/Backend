@@ -13,7 +13,8 @@ def test_shared_consultation_group_uses_plan_and_user_visibility_rules():
     assert '"finalized"' in service
     assert '"pending_payment"' not in service.split("USER_VISIBLE_REGISTRATION_STATUSES", 1)[1].split("}", 1)[0]
     assert '"refunded_closed"' not in service.split("USER_VISIBLE_REGISTRATION_STATUSES", 1)[1].split("}", 1)[0]
-    assert "_is_expired(row)" in service
+    assert "_is_expired" not in service
+    assert "负责老师微信" in service
     assert "version" in service
 
 

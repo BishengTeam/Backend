@@ -11,7 +11,7 @@ class UserRealname(Base, TimestampMixin):
     __tablename__ = "user_realname"
 
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("user.id"), unique=True, nullable=False, index=True)
-    user_type: Mapped[str] = mapped_column(String(16), nullable=False)  # student / enterprise
+    user_type: Mapped[str] = mapped_column(String(16), nullable=False)  # student / enterprise / social
     real_name: Mapped[str] = mapped_column(String(64), nullable=False)  # 保留兼容，由 last_name_zh + first_name_zh 拼接
     last_name_zh: Mapped[str | None] = mapped_column(String(32), nullable=True)   # 姓
     first_name_zh: Mapped[str | None] = mapped_column(String(32), nullable=True)  # 名

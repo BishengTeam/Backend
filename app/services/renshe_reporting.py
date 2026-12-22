@@ -77,6 +77,9 @@ REPORT_FIELDS = {
     "occupation_years",
     "work_unit",
     "social_insurance_unit",
+    "candidate_source",
+    "social_security_type",
+    "appraisal_type",
 }
 OCCUPATION_CODE = "4-04-04-02-网络与信息安全管理员-信息安全管理员-中级工"
 
@@ -210,7 +213,10 @@ def public_options(contract: dict, frozen: dict) -> dict:
         "occupations": OCCUPATIONS,
         "ethnicities": ETHNICITIES,
         "political_statuses": POLITICS,
+        "candidate_sources": ["院校学生", "企业职工", "社会人员"],
         "candidate_source": "社会人员",
+        "social_security_types": ["城乡居民", "企业职工", "机关事业单位"],
+        "appraisal_types": ["初次鉴定", "晋级", "免考"],
         "application_condition": (frozen.get("rule_profile", {}).get("source_conditions") or [DEGREE_CONDITION])[0],
         "employment_reporting": employment_rules(frozen),
         "commitment_template": policy["commitment_template"],
@@ -230,7 +236,7 @@ def validate_row(values: list, info: dict, policy: dict, *, config: dict | None 
     if (
         values[1] not in {"男", "女"}
         or values[3] != "居民身份证"
-        or values[5] != "社会人员"
+        or values[5] not in {"院校学生", "企业职工", "社会人员"}
         or values[6] not in EDUCATIONS.values()
         or values[7] not in ETHNICITIES
         or values[8] not in POLITICS

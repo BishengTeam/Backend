@@ -70,19 +70,24 @@ def _dedupe(items: list[CertAttachment]) -> list[CertAttachment]:
 async def list_plan_attachments(
     db: AsyncSession, vendor: str, plan_id: int
 ) -> list[dict]:
-    rows = (await db.scalars(
-        select(CertAttachment).where(
-            CertAttachment.vendor == vendor,
-            CertAttachment.is_active.is_(True),
+    query = select(CertAttachment).where(
+        CertAttachment.vendor == vendor,
+        CertAttachment.is_active.is_(True),
+    )
+    if vendor == "renshe":
+        # 人社附件取消厂商级默认继承，只展示管理端为当前批次手动勾选的附件。
+        query = query.where(CertAttachment.plan_id == plan_id)
+    else:
+        query = query.where(
             or_(
                 CertAttachment.plan_id == plan_id,
                 and_(
                     CertAttachment.plan_id.is_(None),
                     CertAttachment.schedule_id.is_(None),
                 ),
-            ),
+            )
         )
-    )).all()
+    rows = (await db.scalars(query)).all()
     return [attachment_payload(item) for item in _dedupe(list(rows))]
 
 

@@ -53,8 +53,9 @@ async def test_unified_notice_snapshot_payment_progress_and_consultation_scope(c
     async with context.db() as db, db.begin():
         group = await db.scalar(select(CertConsultationGroup).where(CertConsultationGroup.plan_id == context.plan_id))
         group.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-    expired = await user_journey("sangfor", record["id"], context.uid)
-    assert expired["consultation_group"] is None and expired["contact"]["contact_phone"]
+    still_visible = await user_journey("sangfor", record["id"], context.uid)
+    assert still_visible["consultation_group"] is not None and still_visible["consultation_group"]["qrcode_url"] == "/api/media/test-group.png"
+    assert still_visible["contact"]["contact_phone"]
 
 
 def values(**changes):

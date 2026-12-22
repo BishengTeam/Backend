@@ -98,18 +98,27 @@ async def test_consultation_group_stays_visible_after_review(status):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("plan_status,registration_status,expired", [
-    ("draft", "external_approved", False), ("cancelled", "external_approved", False),
-    ("archived", "external_approved", False), ("published", "pending_payment", False),
-    ("published", "draft", False), ("published", "closed", False),
-    ("published", "refunded_closed", False), ("published", "external_approved", True),
+@pytest.mark.parametrize("plan_status,registration_status", [
+    ("draft", "external_approved"), ("cancelled", "external_approved"),
+    ("archived", "external_approved"), ("published", "pending_payment"),
+    ("published", "draft"), ("published", "closed"),
+    ("published", "refunded_closed"),
 ])
-async def test_consultation_group_retains_visibility_restrictions(plan_status, registration_status, expired):
-    row = SimpleNamespace(qrcode_url="/api/media/test-group.png", join_instructions=None,
-        expires_at=datetime.now(timezone.utc) - timedelta(minutes=1) if expired else None)
+async def test_consultation_group_retains_visibility_restrictions(plan_status, registration_status):
+    row = SimpleNamespace(qrcode_url="/api/media/test-teacher-wechat.png", join_instructions=None, expires_at=None)
     db = SimpleNamespace(scalar=AsyncMock(return_value=row))
     plan = SimpleNamespace(id=12, status=plan_status, contact_name=None, contact_phone=None)
     assert await ConsultationGroupService.get_user_group(db, plan=plan, registration_status=registration_status) is None
+
+
+@pytest.mark.asyncio
+async def test_teacher_wechat_qrcode_does_not_hide_after_legacy_expiry_timestamp():
+    row = SimpleNamespace(qrcode_url="/api/media/test-teacher-wechat.png", join_instructions="添加负责老师",
+        expires_at=datetime.now(timezone.utc) - timedelta(days=30))
+    db = SimpleNamespace(scalar=AsyncMock(return_value=row))
+    plan = SimpleNamespace(id=12, status="published", contact_name=None, contact_phone=None)
+    result = await ConsultationGroupService.get_user_group(db, plan=plan, registration_status="external_approved")
+    assert result is not None and result.qrcode_url == "/api/media/test-teacher-wechat.png" and result.expires_at is None
 
 
 @pytest.mark.asyncio

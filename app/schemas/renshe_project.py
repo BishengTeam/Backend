@@ -96,7 +96,7 @@ class RensheProjectResponse(BaseModel):
     chinese_name: str
     description: str | None = None
     home_cover_url: str | None = None
-    status: Literal["draft", "available", "disabled"]
+    status: Literal["draft", "available", "disabled", "archived"]
     config_id: int | None = None
     version: int = 0
     config: RensheProjectConfiguration

@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,24 +33,6 @@ USER_VISIBLE_REGISTRATION_STATUSES = {
 }
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _is_expired(row: CertConsultationGroup, now: datetime | None = None) -> bool:
-    current = _utc(now or _now())
-    expires_at = _utc(row.expires_at)
-    return expires_at is not None and expires_at <= current
-
-
-def _utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
 class ConsultationGroupService:
     async def get_admin(
         self, plan_id: int
@@ -72,9 +52,9 @@ class ConsultationGroupService:
                 plan_id=plan_id,
                 qrcode_url=row.qrcode_url,
                 join_instructions=row.join_instructions,
-                expires_at=row.expires_at,
+                expires_at=None,
                 version=row.version,
-                status="expired" if _is_expired(row) else "configured",
+                status="configured",
                 updated_by=row.updated_by,
                 updated_at=row.updated_at,
             )
@@ -94,7 +74,7 @@ class ConsultationGroupService:
                 )
                 current_version = row.version if row is not None else 0
                 if current_version != data.version:
-                    raise ConflictException("咨询群配置已更新，请刷新后重试")
+                    raise ConflictException("负责老师微信配置已更新，请刷新后重试")
 
                 if data.qrcode_url is None:
                     if row is not None:
@@ -106,7 +86,7 @@ class ConsultationGroupService:
                         plan_id=plan_id,
                         qrcode_url=data.qrcode_url,
                         join_instructions=data.join_instructions,
-                        expires_at=_utc(data.expires_at),
+                        expires_at=None,
                         version=1,
                         updated_by=admin_id,
                     )
@@ -114,7 +94,8 @@ class ConsultationGroupService:
                 else:
                     row.qrcode_url = data.qrcode_url
                     row.join_instructions = data.join_instructions
-                    row.expires_at = _utc(data.expires_at)
+                    # 负责老师个人微信二维码不设到期自动隐藏；清空历史群二维码有效期。
+                    row.expires_at = None
                     row.version += 1
                     row.updated_by = admin_id
                 await db.flush()
@@ -123,9 +104,9 @@ class ConsultationGroupService:
                     plan_id=plan_id,
                     qrcode_url=row.qrcode_url,
                     join_instructions=row.join_instructions,
-                    expires_at=row.expires_at,
+                    expires_at=None,
                     version=row.version,
-                    status="expired" if _is_expired(row) else "configured",
+                    status="configured",
                     updated_by=row.updated_by,
                     updated_at=row.updated_at,
                 )
@@ -168,12 +149,12 @@ class ConsultationGroupService:
                 CertConsultationGroup.plan_id == plan.id
             )
         )
-        if row is None or _is_expired(row):
+        if row is None:
             return None
         return ConsultationGroupUserResponse(
             qrcode_url=row.qrcode_url,
             join_instructions=row.join_instructions,
-            expires_at=row.expires_at,
+            expires_at=None,
             contact_name=plan.contact_name,
             contact_phone=plan.contact_phone,
         )

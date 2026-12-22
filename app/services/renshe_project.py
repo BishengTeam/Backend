@@ -563,6 +563,8 @@ class RensheProjectService:
                     CertProduct.is_active.is_(True),
                     CertProduct.renshe_status == "available",
                 )
+            else:
+                stmt = stmt.where(func.coalesce(CertProduct.renshe_status, "") != "archived")
             products = (await db.execute(stmt)).scalars().all()
             return [await self._response(db, product, include_template_metadata=not public) for product in products]
 
@@ -814,14 +816,30 @@ class RensheProjectService:
             )
             if product is None:
                 raise NotFoundException("人社报考项目")
-            if (
-                product.renshe_status != "draft"
-                or await self._has_project_references(db, product)
-                or await db.scalar(
+            has_references = await self._has_project_references(db, product) or bool(
+                await db.scalar(
                     select(Order.id).where(Order.product_type == product.code).limit(1)
                 )
-            ):
-                raise BusinessException("仅无批次引用的草稿项目可删除")
+            )
+            if product.renshe_status == "disabled":
+                # 已停用项目允许删除/归档：保留项目行及冻结配置，历史批次、报名和订单继续可查。
+                product.renshe_status = "archived"
+                product.is_active = False
+                db.add(
+                    RensheAuditLog(
+                        actor_type="admin",
+                        actor_id=admin_id,
+                        action="project.archive",
+                        object_type="cert_product",
+                        object_id=product.id,
+                        result="succeeded",
+                        summary={"name": product.chinese_name, "had_references": has_references},
+                    )
+                )
+                await db.commit()
+                return
+            if product.renshe_status != "draft" or has_references:
+                raise BusinessException("仅草稿或已停用项目可删除；存在批次或订单的草稿不可删除")
             from sqlalchemy import delete
 
             await db.execute(
