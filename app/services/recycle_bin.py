@@ -155,9 +155,11 @@ TRASH_MODULES: dict[str, TrashModuleSpec] = {
         # 模块/知识点被题目或知识点引用时只能转墓碑：物理删会撞 FK
         # （fk_quiz_module_library / fk_quiz_knowledge_point_module_library）。
         TrashModuleSpec("quiz_module", "题库模块", QuizModule, "name", "quiz:write",
-                        "tombstone", {"name": TOMBSTONE_TEXT}, library_scoped=True),
+                        "tombstone", {"name": TOMBSTONE_TEXT, "name_reserved": False},
+                        library_scoped=True),
         TrashModuleSpec("quiz_knowledge_point", "知识点", QuizKnowledgePoint, "name",
-                        "quiz:write", "tombstone", {"name": TOMBSTONE_TEXT},
+                        "quiz:write", "tombstone",
+                        {"name": TOMBSTONE_TEXT, "name_reserved": False},
                         library_scoped=True),
         TrashModuleSpec("quiz_library", "题库", QuizLibrary, "name", "quiz_library_manage",
                         "tombstone", {"name": TOMBSTONE_TEXT, "name_reserved": False},

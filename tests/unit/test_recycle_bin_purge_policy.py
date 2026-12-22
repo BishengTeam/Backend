@@ -17,12 +17,15 @@ def test_quiz_module_and_knowledge_point_use_tombstone_policy():
         spec = rb.TRASH_MODULES[key]
         assert spec.purge_policy == "tombstone", key
         assert spec.tombstone_fields.get("name") == rb.TOMBSTONE_TEXT, key
+        assert spec.tombstone_fields.get("name_reserved") is False, key
 
 
 @pytest.mark.asyncio
 async def test_referenced_quiz_module_is_tombstoned_not_deleted(monkeypatch):
     spec = rb.TRASH_MODULES["quiz_module"]
-    module = SimpleNamespace(id=2, name="H3C题库", restore_until="2026-09-03")
+    module = SimpleNamespace(
+        id=2, name="H3C题库", name_reserved=True, restore_until="2026-09-03"
+    )
 
     async def has_refs(_db, _module_id):
         return True
@@ -39,6 +42,7 @@ async def test_referenced_quiz_module_is_tombstoned_not_deleted(monkeypatch):
 
     assert action == "tombstone"
     assert module.name == rb.TOMBSTONE_TEXT
+    assert module.name_reserved is False
     assert module.restore_until is None
     assert deleted == []
 

@@ -1612,6 +1612,21 @@ class AdminQuizV2Service:
             )
             if point_count:
                 raise BusinessException(f"模块仍有 {point_count} 个知识点，请先逐项删除")
+            question_count = int(
+                (
+                    await db.execute(
+                        select(func.count()).where(
+                            QuizQuestion.module_id == module_id,
+                            QuizQuestion.status != "deleted",
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
+            if question_count:
+                raise BusinessException(
+                    f"模块仍有 {question_count} 道题目，请先移走或清空题目后再删除"
+                )
             before = self._module_fields(module)
             now = self._now()
             module.status = "deleted"

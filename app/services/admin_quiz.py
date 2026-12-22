@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.adapter.database import get_db_ctx
 from app.adapter.logging import client_ip_var, request_id_var
+from app.services.recycle_bin import TOMBSTONE_TEXT
 from app.policy.quiz_scope import (
     QuizLibraryScope,
     current_quiz_library_scope,
@@ -175,6 +176,62 @@ async def _ensure_library_scope(db, library_id: int | None) -> None:
     if library is None:
         raise NotFoundException("题库")
     ensure_library_in_scope(current_quiz_library_scope(), library)
+
+
+async def _deleted_module_name_releasable(db, module) -> bool:
+    """回收站里的同名模块是否已空、可由导入重建时自动转墓碑释放名称。
+
+    只有「已删除、仍保留名称、无未删除知识点、无未删除题目」的模块才安全：
+    它已没有可恢复的可用内容，自动转墓碑不会让任何在用题目失去归属。
+    """
+
+    if getattr(module, "status", None) != "deleted" or not getattr(
+        module, "name_reserved", False
+    ):
+        return False
+    has_point = (
+        await db.execute(
+            select(
+                exists().where(
+                    QuizKnowledgePoint.module_id == module.id,
+                    QuizKnowledgePoint.status != "deleted",
+                )
+            )
+        )
+    ).scalar()
+    if has_point:
+        return False
+    has_question = (
+        await db.execute(
+            select(
+                exists().where(
+                    QuizQuestion.module_id == module.id,
+                    QuizQuestion.status != "deleted",
+                )
+            )
+        )
+    ).scalar()
+    return not has_question
+
+
+async def _deleted_point_name_releasable(db, point) -> bool:
+    """回收站里的同名知识点是否已空、可由导入重建时自动转墓碑释放名称。"""
+
+    if getattr(point, "status", None) != "deleted" or not getattr(
+        point, "name_reserved", False
+    ):
+        return False
+    has_question = (
+        await db.execute(
+            select(
+                exists().where(
+                    QuizQuestion.knowledge_point_id == point.id,
+                    QuizQuestion.status != "deleted",
+                )
+            )
+        )
+    ).scalar()
+    return not has_question
 
 
 class AdminQuizService:
@@ -4751,6 +4808,46 @@ class AdminQuizService:
             impact=impact,
         )
 
+    def _tombstone_superseded_node(
+        self,
+        db,
+        node,
+        *,
+        action: str,
+        object_type: str,
+        admin_id: int | None,
+    ) -> None:
+        """把已空的同名回收站节点最终化为墓碑，释放其占用的名称。"""
+
+        before = {
+            "name": node.name,
+            "name_reserved": bool(node.name_reserved),
+            "restore_until": node.restore_until,
+        }
+        node.name = TOMBSTONE_TEXT
+        node.name_reserved = False
+        node.restore_until = None
+        node.updated_by = admin_id
+        node.lock_version = int(node.lock_version) + 1
+        after = {
+            "name": node.name,
+            "name_reserved": bool(node.name_reserved),
+            "restore_until": node.restore_until,
+        }
+        self._add_audit(
+            db,
+            admin_id=admin_id,
+            action=action,
+            object_type=object_type,
+            object_id=int(node.id),
+            changed_fields={
+                key: {"before": before[key], "after": after[key]}
+                for key in after
+                if before[key] != after[key]
+            },
+            permission="quiz:import",
+        )
+
     async def _validate_v2_import_rows(
         self,
         db,
@@ -4837,10 +4934,34 @@ class AdminQuizService:
             for entity, is_default, label in ((module, item._default_module, "默认模块"), (point, item._default_point, "默认知识点")):
                 if entity and (entity.system_kind != "none" or (is_default and entity.status != "active")):
                     conflicts.append(f"{label if is_default else '分类'}不可用，请先处理分类状态")
-            if module is None and any(m.normalized_name == module_name and m.name_reserved for m in modules):
-                conflicts.append("同名模块已删除且仍保留名称，请先处理分类")
-            if module and point is None and any(p.module_id == module.id and p.normalized_name == point_name and p.name_reserved for p in points):
-                conflicts.append("同名知识点已删除且仍保留名称，请先处理分类")
+            if module is None:
+                reserved_module = next(
+                    (
+                        m
+                        for m in modules
+                        if m.normalized_name == module_name and m.name_reserved
+                    ),
+                    None,
+                )
+                if reserved_module is not None and not await _deleted_module_name_releasable(
+                    db, reserved_module
+                ):
+                    conflicts.append("同名模块已删除且仍保留名称，请先处理分类")
+            if module and point is None:
+                reserved_point = next(
+                    (
+                        p
+                        for p in points
+                        if p.module_id == module.id
+                        and p.normalized_name == point_name
+                        and p.name_reserved
+                    ),
+                    None,
+                )
+                if reserved_point is not None and not await _deleted_point_name_releasable(
+                    db, reserved_point
+                ):
+                    conflicts.append("同名知识点已删除且仍保留名称，请先处理分类")
             if conflicts:
                 errors.append(self._import_error(row=row_no, question_index=question_index, field="category_path", error_code="category_unavailable", message="；".join(conflicts)))
                 continue
@@ -5399,6 +5520,25 @@ class AdminQuizService:
                 raise ValidationException("V2 导入路径必须严格为模块、知识点两级")
             module = module_by_name.get(path[0])
             if module is None:
+                # 同名模块若只在回收站且已空，导入重建视为用户明确要新建：
+                # 先转墓碑释放名称（与彻底删除同一状态），避免上传被历史名永久卡住。
+                for stale in [
+                    item
+                    for item in modules
+                    if item.status == "deleted"
+                    and item.name_reserved
+                    and item.normalized_name == path[0]
+                ]:
+                    if not await _deleted_module_name_releasable(db, stale):
+                        raise ValidationException("同名模块已删除且仍保留名称，请先处理分类")
+                    self._tombstone_superseded_node(
+                        db,
+                        stale,
+                        action="module.tombstone_by_import",
+                        object_type="module",
+                        admin_id=current.admin_id,
+                    )
+                await db.flush()
                 created_count += 1
                 module = QuizModule(
                     library_id=current.library_id,
@@ -5417,6 +5557,24 @@ class AdminQuizService:
                 module_by_name[path[0]] = module
             point = point_by_parent_name.get((int(module.id), path[1]))
             if point is None:
+                for stale in [
+                    item
+                    for item in points
+                    if int(item.module_id) == int(module.id)
+                    and item.status == "deleted"
+                    and item.name_reserved
+                    and item.normalized_name == path[1]
+                ]:
+                    if not await _deleted_point_name_releasable(db, stale):
+                        raise ValidationException("同名知识点已删除且仍保留名称，请先处理分类")
+                    self._tombstone_superseded_node(
+                        db,
+                        stale,
+                        action="knowledge_point.tombstone_by_import",
+                        object_type="knowledge_point",
+                        admin_id=current.admin_id,
+                    )
+                await db.flush()
                 created_count += 1
                 point = QuizKnowledgePoint(
                     library_id=current.library_id,
