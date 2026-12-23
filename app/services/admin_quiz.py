@@ -58,7 +58,7 @@ from app.domain.community.src.index import (
     QuizQuestionStats,
     QuizUserStats,
 )
-from app.domain.user.src.index import User, UserProfile, UserRealname
+from app.domain.user.src.index import AdminUser, User, UserProfile, UserRealname
 from app.domain.community.src.rule.quiz import (
     QUESTION_TYPE_IMPORT_ALIASES,
     QuizCategoryStatus,
@@ -2817,7 +2817,9 @@ class AdminQuizService:
         _require_all_library_scope()
         query = query or AdminQuizAuditQuery()
         async with get_db_ctx() as db:
-            stmt = select(QuizAdminAuditLog)
+            stmt = select(QuizAdminAuditLog, AdminUser.display_name).outerjoin(
+                AdminUser, AdminUser.id == QuizAdminAuditLog.admin_id
+            )
             if query.admin_id is not None:
                 stmt = stmt.where(QuizAdminAuditLog.admin_id == query.admin_id)
             if query.action is not None:
@@ -2846,10 +2848,19 @@ class AdminQuizService:
                 .offset((query.page - 1) * query.page_size)
                 .limit(query.page_size)
             )
-            rows = list(result.scalars().all())
+            rows = list(result.all())
 
         return PaginatedData[AdminQuizAuditLogResponse](
-            items=[AdminQuizAuditLogResponse.model_validate(row) for row in rows],
+            items=[
+                AdminQuizAuditLogResponse.model_validate(row).model_copy(
+                    update={
+                        "admin_name": admin_name
+                        if row.actor_type == "admin"
+                        else None
+                    }
+                )
+                for row, admin_name in rows
+            ],
             total=total,
             page=query.page,
             page_size=query.page_size,

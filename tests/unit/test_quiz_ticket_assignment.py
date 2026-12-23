@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.adapter.database import Base
 from app.domain.community.src.index import QuizQuestion
 from app.domain.content.src.index import AdminNotification, Ticket
-from app.domain.user.src.index import AdminUser
+from app.domain.user.src.index import AdminUser, UserProfile
 from app.port.exceptions import (
     BusinessException,
     ForbiddenException,
@@ -115,6 +115,7 @@ async def ticket_db(monkeypatch):
                     Ticket.__table__,
                     AdminNotification.__table__,
                     QuizQuestion.__table__,
+                    UserProfile.__table__,
                 ])
             )
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -170,6 +171,37 @@ async def test_general_feedback_has_no_assignee(ticket_db):
         ticket = await db.get(Ticket, created.id)
         assert ticket.assigned_admin_id is None
         assert (await db.execute(select(AdminNotification))).scalars().all() == []
+
+
+async def test_ticket_views_include_user_nickname(ticket_db):
+    async with ticket_db() as db:
+        db.add_all([
+            admin(7, "李老师"),
+            UserProfile(user_id=100, nickname="林安"),
+            Ticket(
+                id=1,
+                user_id=100,
+                content="【意见反馈】\n说明：页面卡顿",
+                status="waiting_manual",
+                assigned_admin_id=7,
+            ),
+        ])
+        await db.commit()
+
+    service = AdminTicketService()
+    page = await service.list_tickets(None, 1, 20, assigned_admin_id=7)
+    assert page.items[0].user_nickname == "林安"
+
+    detail = await service.get_ticket(1, actor_admin_id=7, can_manage=True)
+    assert detail.user_nickname == "林安"
+
+    updated = await service.update_ticket(
+        1,
+        AdminTicketUpdate(status="processing"),
+        actor_admin_id=7,
+        can_manage=True,
+    )
+    assert updated.user_nickname == "林安"
 
 
 async def test_missing_question_or_disabled_uploader_leaves_unassigned(ticket_db):

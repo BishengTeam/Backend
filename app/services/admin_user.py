@@ -66,11 +66,13 @@ class AdminUserService:
                     User.id,
                     User.openid,
                     User.phone,
+                    UserProfile.nickname.label("nickname"),
                     User.is_active,
                     User.created_at,
                     UserRealname.status.label("identity_status"),
                     UserStudent.status.label("student_status"),
                 )
+                .outerjoin(UserProfile, UserProfile.user_id == User.id)
                 .outerjoin(UserRealname, UserRealname.user_id == User.id)
                 .outerjoin(UserStudent, UserStudent.user_id == User.id)
                 # 禁用用户进回收站陈列、已注销用户后台不可见，列表与导出一律不再展示
@@ -136,6 +138,7 @@ class AdminUserService:
                 id=r.id,
                 openid=r.openid,
                 phone=r.phone,
+                nickname=r.nickname,
                 is_active=r.is_active,
                 created_at=r.created_at,
                 identity_status=r.identity_status,
@@ -341,6 +344,11 @@ class AdminUserService:
             if user is None:
                 raise NotFoundException("用户")
             payload = AdminUserListItem.model_validate(user)
+            payload.nickname = await db.scalar(
+                select(UserProfile.nickname).where(
+                    UserProfile.user_id == user_id
+                )
+            )
         if actor_id is not None:
             await record_best_effort_audit(
                 actor_type="admin",

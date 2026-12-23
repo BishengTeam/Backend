@@ -795,6 +795,7 @@ class AdminQuizAuditLogResponse(QuizContractModel):
     id: int
     actor_type: Literal["admin", "system"]
     admin_id: int | None = None
+    admin_name: str | None = None
     permission: str | None = None
     request_id: str | None = None
     ip_address: str | None = None

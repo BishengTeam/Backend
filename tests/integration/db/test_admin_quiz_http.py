@@ -58,6 +58,7 @@ async def quiz_http_env(monkeypatch, tmp_path):
     async with factory() as db:
         admin = AdminUser(
             username=f"{prefix}_admin",
+            display_name="题库审计管理员",
             password_hash="integration-test-only",
             role="quiz_admin",
             # 本文件覆盖跨库接口（旧分类/审计/导入），需要 all 范围
@@ -585,7 +586,10 @@ async def test_audit_request_id_and_time_filters(quiz_http_env) -> None:
     )
     assert filtered.status_code == 200, filtered.text
     assert filtered.json()["data"]["total"] == 1
-    assert filtered.json()["data"]["items"][0]["request_id"] == request_id
+    filtered_item = filtered.json()["data"]["items"][0]
+    assert filtered_item["request_id"] == request_id
+    assert filtered_item["admin_id"] == env.admin.id
+    assert filtered_item["admin_name"] == "题库审计管理员"
 
     invalid_range = await env.client.get(
         "/admin/quiz/audit-logs"

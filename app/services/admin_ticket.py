@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 
 from app.adapter.database import get_db_ctx
 from app.domain.content.src.index import Ticket
-from app.domain.user.src.index import AdminUser
+from app.domain.user.src.index import AdminUser, UserProfile
 from app.port.exceptions import (
     BusinessException,
     ForbiddenException,
@@ -24,10 +24,15 @@ from app.services.admin_notification import (
 )
 
 
-def _ticket_item(ticket: Ticket, assignee_name: str | None) -> AdminTicketListItem:
+def _ticket_item(
+    ticket: Ticket,
+    assignee_name: str | None,
+    user_nickname: str | None = None,
+) -> AdminTicketListItem:
     return AdminTicketListItem(
         id=ticket.id,
         user_id=ticket.user_id,
+        user_nickname=user_nickname,
         teacher_id=ticket.teacher_id,
         assigned_admin_id=ticket.assigned_admin_id,
         assigned_admin_name=assignee_name,
@@ -69,8 +74,25 @@ class AdminTicketService:
                     .limit(page_size)
                 )
             ).all()
+            user_ids = {ticket.user_id for ticket, _display_name in rows}
+            user_nicknames: dict[int, str | None] = {}
+            if user_ids:
+                profile_rows = (
+                    await db.execute(
+                        select(UserProfile.user_id, UserProfile.nickname).where(
+                            UserProfile.user_id.in_(user_ids)
+                        )
+                    )
+                ).all()
+                user_nicknames = {
+                    user_id: nickname for user_id, nickname in profile_rows
+                }
             items = [
-                _ticket_item(ticket, display_name)
+                _ticket_item(
+                    ticket,
+                    display_name,
+                    user_nicknames.get(ticket.user_id),
+                )
                 for ticket, display_name in rows
             ]
             return PaginatedData[AdminTicketListItem](
@@ -97,7 +119,12 @@ class AdminTicketService:
             if ticket.assigned_admin_id is not None:
                 assignee = await db.get(AdminUser, ticket.assigned_admin_id)
                 assignee_name = assignee.display_name if assignee is not None else None
-            return _ticket_item(ticket, assignee_name)
+            user_nickname = await db.scalar(
+                select(UserProfile.nickname).where(
+                    UserProfile.user_id == ticket.user_id
+                )
+            )
+            return _ticket_item(ticket, assignee_name, user_nickname)
 
     async def update_ticket(
         self,
@@ -151,7 +178,12 @@ class AdminTicketService:
             if ticket.assigned_admin_id is not None:
                 assignee = await db.get(AdminUser, ticket.assigned_admin_id)
                 assignee_name = assignee.display_name if assignee is not None else None
-            return _ticket_item(ticket, assignee_name)
+            user_nickname = await db.scalar(
+                select(UserProfile.nickname).where(
+                    UserProfile.user_id == ticket.user_id
+                )
+            )
+            return _ticket_item(ticket, assignee_name, user_nickname)
 
     async def list_assignees(self) -> list[AdminTicketAssignee]:
         async with get_db_ctx() as db:

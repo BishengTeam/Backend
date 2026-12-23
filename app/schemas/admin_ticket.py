@@ -38,6 +38,7 @@ class AdminTicketAssignee(BaseModel):
 class AdminTicketListItem(BaseModel):
     id: int
     user_id: int
+    user_nickname: str | None = None
     teacher_id: int | None = None
     assigned_admin_id: int | None = None
     assigned_admin_name: str | None = None

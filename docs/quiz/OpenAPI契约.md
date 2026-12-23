@@ -258,7 +258,7 @@ POST /api/quiz/exams/{exam_id}/abandon
 
 `AdminQuizStatsQuestionQuery` 支持 `library_id`、`module_id`、`knowledge_point_id`、`question_type`、`status`、`include_deleted`、`keyword`、`page`、`page_size`。默认不返回逻辑删除题目；明确传 `status=deleted` 或 `include_deleted=true` 时可以查看仍属于未删除题库的删除题目。每个 `AdminQuizQuestionStatsListItem` 返回题目 ID、题干、题库/模块/知识点固定归属、题型、状态、练习首答次数/正确率、考试作答次数/正确率和 `aggregated_through`。统计不返回用户 ID，不提供用户下钻或导出。练习和考试指标保留全历史口径，不因内容逻辑删除被抹除。
 
-`AdminQuizAuditQuery` 在现有字段上新增 `request_id`、`start_at` 和 `end_at`；时间使用带时区 ISO 8601，且 `start_at <= end_at`。审计响应必须脱敏，不返回 Token、完整签名 URL、异常堆栈或批量标准答案正文。
+`AdminQuizAuditQuery` 在现有字段上新增 `request_id`、`start_at` 和 `end_at`；时间使用带时区 ISO 8601，且 `start_at <= end_at`。审计响应必须脱敏，不返回 Token、完整签名 URL、异常堆栈或批量标准答案正文；`AdminQuizAuditLogResponse.admin_name` 返回操作者管理员的显示名，系统操作为 `null`。
 
 ### 6.2 Admin 调用流程
 
