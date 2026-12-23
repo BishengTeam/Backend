@@ -308,7 +308,7 @@ async def test_course_points_redemption_refund_and_redeem(
     )
     assert [row.id for row in admin_orders.items] == [first.id]
     assert admin_orders.items[0].user_id == user_id
-    assert admin_orders.items[0].user_phone == "139****0000"
+    assert admin_orders.items[0].user_phone == "13900000000"
 
     order_detail = await service.admin_get_order(first.id)
     assert order_detail.spend_history is not None

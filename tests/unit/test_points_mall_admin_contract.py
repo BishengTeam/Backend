@@ -44,8 +44,6 @@ def test_admin_detail_responses_explain_redemption_and_refund_state():
     assert "refund" in order_fields
 
 
-def test_masks_standard_phone_numbers_in_order_details():
-    service = PointsVirtualService()
-
-    assert service._mask_phone("13900000000") == "139****0000"
-    assert service._mask_phone(None) is None
+def test_admin_order_contract_keeps_plaintext_phone_field():
+    fields = PointsVirtualOrderResponse.model_fields
+    assert "user_phone" in fields

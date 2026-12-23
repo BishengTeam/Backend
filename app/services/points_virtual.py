@@ -262,9 +262,7 @@ class PointsVirtualService:
                 profile = profile_map.get(row.user_id)
                 payload.user_nickname = profile.nickname if profile else None
                 payload.user_phone = (
-                    self._mask_phone(
-                        profile.phone if profile else user_phone_map.get(row.user_id)
-                    )
+                    profile.phone if profile else user_phone_map.get(row.user_id)
                 )
                 items.append(payload)
             return PaginatedData(
@@ -285,7 +283,7 @@ class PointsVirtualService:
             user = await db.get(User, order.user_id)
             payload = PointsVirtualOrderDetailResponse.model_validate(order)
             payload.user_nickname = profile.nickname if profile else None
-            payload.user_phone = self._mask_phone(
+            payload.user_phone = (
                 profile.phone if profile else user.phone if user else None
             )
             payload.spend_history = (
@@ -724,14 +722,6 @@ class PointsVirtualService:
                 payload.redeemable = True
             result.append(payload)
         return result
-
-    @staticmethod
-    def _mask_phone(phone: str | None) -> str | None:
-        if not phone:
-            return None
-        if len(phone) != 11:
-            return phone
-        return f"{phone[:3]}****{phone[7:]}"
 
     @staticmethod
     def _fingerprint(*, product_id: int, product_version: int) -> str:

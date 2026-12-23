@@ -2040,10 +2040,10 @@ class AdminQuizService:
                     nickname=getattr(profile, "nickname", None),
                     name=name,
                     name_source=name_source,
-                    phone_masked=self._mask_phone(
-                        getattr(user, "phone", None)
-                        or getattr(profile, "phone", None)
-                    ),
+            phone=(
+                getattr(user, "phone", None)
+                or getattr(profile, "phone", None)
+            ),
                     practice_total_attempts=int(stats.practice_total_attempts),
                     practice_first_attempts=int(stats.practice_first_attempts),
                     practice_first_correct=int(stats.practice_first_correct),
@@ -2539,7 +2539,7 @@ class AdminQuizService:
                         user_id=user_id,
                         name=name,
                         name_source=name_source,
-                        phone_masked=self._mask_phone(phone),
+            phone=phone,
                         practice_total_attempts=total_attempts,
                         practice_first_attempts=first_attempts,
                         practice_first_correct=first_correct,
@@ -2602,12 +2602,6 @@ class AdminQuizService:
                 continue
             roster[key] = (format_display_code(code, bool(is_custom)), redeemed_at)
         return roster
-
-    @staticmethod
-    def _mask_phone(phone: str | None) -> str | None:
-        if not phone or len(phone) < 7:
-            return phone
-        return f"{phone[:3]}****{phone[-4:]}"
 
     async def aggregate_question_stats(
         self,

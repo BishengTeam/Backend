@@ -16,7 +16,7 @@ from app.domain.user.src.index import User
 from app.domain.user.src.model.user_realname import UserRealname
 from app.domain.user.src.model.user_profile import UserProfile
 from app.port.exceptions import NotFoundException, ValidationException
-from app.services.course_code_admin import CourseCodeAdminService, _mask_phone
+from app.services.course_code_admin import CourseCodeAdminService
 
 
 class VideoWebAdminService:
@@ -95,7 +95,7 @@ class VideoWebAdminService:
                         "user_id": user.id,
                         "display_name": owner.get("display_name")
                         or f"小程序用户 #{user.id}",
-                        "phone": _mask_phone(user.phone),
+            "phone": user.phone,
                         "created_at": user.created_at,
                         "entitlement_count": int(counts.get(user.id, 0)),
                         "last_learned_at": last_learned.get(user.id),

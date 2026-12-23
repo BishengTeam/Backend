@@ -24,12 +24,6 @@ from app.services.course_code_crypto import decrypt_code, encrypt_code, generate
 ACTION_STATUS = {"revoke": "revoked", "refund": "refunded"}
 
 
-def _mask_phone(phone: str | None) -> str | None:
-    if not phone or len(phone) < 7:
-        return phone
-    return f"{phone[:3]}****{phone[-4:]}"
-
-
 def owner_display_name(
     *, real_name: str | None, declared_name: str | None, nickname: str | None,
     phone: str | None, user_id: int,
@@ -38,8 +32,7 @@ def owner_display_name(
     for candidate in (real_name, declared_name, nickname):
         if candidate and candidate.strip():
             return candidate.strip()
-    masked = _mask_phone(phone)
-    return masked or f"小程序用户 #{user_id}"
+    return (phone or "").strip() or f"小程序用户 #{user_id}"
 
 
 class CourseCodeAdminService:
@@ -93,7 +86,7 @@ class CourseCodeAdminService:
                 "real_name": real_name,
                 "declared_name": declared,
                 "nickname": nickname,
-                "phone": _mask_phone(phone),
+                "phone": phone,
             }
         return result
 

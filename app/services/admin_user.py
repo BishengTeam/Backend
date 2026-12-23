@@ -49,14 +49,6 @@ def _conversation_brief(conv: Conversation) -> AdminUserConversationBrief:
 class AdminUserService:
 
     @staticmethod
-    def _mask_phone(value: str | None) -> str | None:
-        """Return the default list representation of a phone number."""
-
-        if not value or len(value) < 7:
-            return value
-        return f"{value[:3]}****{value[-4:]}"
-
-    @staticmethod
     def _latest_review_at_expr():
         return func.greatest(
             func.coalesce(UserRealname.updated_at, User.created_at),
@@ -143,9 +135,7 @@ class AdminUserService:
             items = [AdminUserListItem(
                 id=r.id,
                 openid=r.openid,
-                # User lists are the default view; raw phone numbers are only
-                # available through the explicitly audited detail workflow.
-                phone=self._mask_phone(r.phone),
+                phone=r.phone,
                 is_active=r.is_active,
                 created_at=r.created_at,
                 identity_status=r.identity_status,
@@ -203,7 +193,7 @@ class AdminUserService:
                 AdminUserReviewSummaryItem(
                     user_id=row.User.id,
                     openid=row.User.openid,
-                    phone=self._mask_phone(row.User.phone),
+                    phone=row.User.phone,
                     is_active=row.User.is_active,
                     created_at=row.User.created_at,
                     identity_status=row.identity_status,
@@ -281,15 +271,15 @@ class AdminUserService:
                     [
                         u.id,
                         u.openid,
-                        self._mask_phone(u.phone) or "",
+                        u.phone or "",
                         u.is_active,
                         u.created_at,
                     ]
                 )
             csv_content = output.getvalue()
         if actor_id is not None:
-            # The export contains only the same masked phone representation as
-            # the list view.  Keep filter values out of the audit summary: an
+            # The export uses the same plaintext phone representation as the
+            # list view. Keep filter values out of the audit summary: an
             # openid/phone search term is itself sensitive data.
             await record_best_effort_audit(
                 actor_type="admin",
@@ -338,7 +328,7 @@ class AdminUserService:
 
         Older integration callers use ``export_users`` while the HTTP layer
         historically called ``import_users_csv``.  Keep one implementation so
-        filtering, masking and audit behavior cannot drift between them.
+        filtering and audit behavior cannot drift between them.
         """
 
         return await self.import_users_csv(filters, actor_id=actor_id)
@@ -351,7 +341,6 @@ class AdminUserService:
             if user is None:
                 raise NotFoundException("用户")
             payload = AdminUserListItem.model_validate(user)
-            payload.phone = self._mask_phone(payload.phone)
         if actor_id is not None:
             await record_best_effort_audit(
                 actor_type="admin",
@@ -394,7 +383,6 @@ class AdminUserService:
             await db.commit()
             await db.refresh(user)
             payload = AdminUserListItem.model_validate(user)
-            payload.phone = self._mask_phone(payload.phone)
             return payload
 
     async def adjust_points(

@@ -330,7 +330,7 @@ async def test_list_batches_groups_codes_by_note(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_paginated_endpoint_keeps_display_phone_masked(monkeypatch) -> None:
+async def test_paginated_endpoint_exposes_plaintext_phone_for_admin(monkeypatch) -> None:
     db = _SequenceDB(
         [
             _Result(rows=[(7, 9, 5, 5, 3, 2, None)]),
@@ -346,7 +346,7 @@ async def test_paginated_endpoint_keeps_display_phone_masked(monkeypatch) -> Non
 
     assert page.total == 1
     item = page.items[0]
-    assert item.phone_masked == "138****0007"
+    assert item.phone == "13800000007"
     assert item.name == "赵六"
     assert item.practice_first_accuracy == Decimal("60.0")
     assert item.exam_pass_rate is None

@@ -160,8 +160,8 @@ class RensheReviewService:
                         current_version_id=application.current_version_id,
                         status=application.status,
                         candidate_name=candidate_name,
-                        id_card_masked=self._mask_id_card(id_card),
-                        contact_phone_masked=self._mask_phone(phone),
+            id_card=id_card,
+            contact_phone=phone,
                         payment_order_id=order.id if order else None,
                         payment_status=order.status if order else None,
                         payment_summary=await payment_summary(db, order, application),
@@ -189,18 +189,6 @@ class RensheReviewService:
                 page=page,
                 page_size=page_size,
             )
-
-    @staticmethod
-    def _mask_id_card(value: str | None) -> str | None:
-        if not value or len(value) < 8:
-            return value
-        return f"{value[:4]}**********{value[-4:]}"
-
-    @staticmethod
-    def _mask_phone(value: str | None) -> str | None:
-        if not value or len(value) < 7:
-            return value
-        return f"{value[:3]}****{value[-4:]}"
 
     async def get_application(
         self, application_id: int, *, actor_id: int | None = None

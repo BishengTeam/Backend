@@ -189,7 +189,7 @@ async def test_search_users_matches_phone_prefix_nickname_and_real_name(ctx):
     phone_hit = next(
         item for item in by_phone["items"] if item["user_id"] == ctx.a_id
     )
-    assert phone_hit["phone"] == "138****1111"
+    assert phone_hit["phone"] == "13800001111"
 
     by_nick = await CourseCodeAdminService.search_users(
         keyword="小花", page=1, page_size=10

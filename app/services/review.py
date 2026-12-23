@@ -26,14 +26,6 @@ TARGET_CONFIG = {
 
 class ReviewService:
 
-    @staticmethod
-    def _mask_phone(value: str | None) -> str | None:
-        """列表默认脱敏口径，与用户管理列表保持一致。"""
-
-        if not value or len(value) < 7:
-            return value
-        return f"{value[:3]}****{value[-4:]}"
-
     async def create_review(
         self, reviewer_id: int, data: ReviewCreate
     ) -> ReviewResponse:
@@ -242,7 +234,7 @@ class ReviewService:
                 ).all()
                 names = {admin_id: display_name for admin_id, display_name in rows}
 
-            # 对象展示名：用户（实名姓名 + 脱敏手机号）/ 订单号，避免列表只有裸 ID
+        # 对象展示名：用户（实名姓名 + 手机号，管理端明文）/ 订单号，避免列表只有裸 ID
             user_ids = {
                 review.target_id
                 for review in reviews
@@ -263,7 +255,7 @@ class ReviewService:
                 for user_id, phone, real_name in rows:
                     parts = [
                         part
-                        for part in (real_name, self._mask_phone(phone))
+            for part in (real_name, phone)
                         if part
                     ]
                     user_labels[user_id] = " ".join(parts) or f"#{user_id}"

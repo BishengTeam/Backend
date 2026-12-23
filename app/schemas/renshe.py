@@ -332,8 +332,8 @@ class RensheAdminApplicationListItem(BaseModel):
     current_version_id: int | None = None
     status: RensheApplicationStatus
     candidate_name: str | None = None
-    id_card_masked: str | None = None
-    contact_phone_masked: str | None = None
+    id_card: str | None = None
+    contact_phone: str | None = None
     payment_order_id: int | None = None
     payment_status: str | None = None
     submitted_at: datetime | None = None

@@ -159,7 +159,7 @@ async def test_learners_list_shows_counts_and_last_learning(ctx):
     assert row["entitlement_count"] == 1
     assert row["last_learned_at"] is not None
     assert row["access_disabled_at"] is None
-    assert row["phone"] == "137****9999"
+    assert row["phone"] == "13700009999"
 
 
 async def test_entitlements_list_includes_course_title(ctx):

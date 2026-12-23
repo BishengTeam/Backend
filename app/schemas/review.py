@@ -32,7 +32,7 @@ class ReviewResponse(BaseModel):
     action: str
     comment: str | None
     created_at: datetime
-    # 审核对象的人话标识：用户为脱敏手机号+实名姓名，订单为订单号
+# 审核对象的人话标识：用户为手机号+实名姓名（管理端明文），订单为订单号
     target_label: str | None = None
 
     model_config = {"from_attributes": True}

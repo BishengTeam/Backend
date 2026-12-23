@@ -425,7 +425,7 @@ class AdminQuizUserStatsListItem(QuizContractModel):
     # 姓名：自填姓名优先，其次已审核通过的实名姓名（与「学生数据」口径一致）
     name: str | None = None
     name_source: Literal["declared", "realname", "none"] = "none"
-    phone_masked: str | None = None
+    phone: str | None = None
     practice_total_attempts: int = Field(ge=0)
     practice_first_attempts: int = Field(ge=0)
     practice_first_correct: int = Field(ge=0)
@@ -524,7 +524,7 @@ class AdminQuizStudentStatsItem(QuizContractModel):
     # 姓名优先级：自填 declared_name > 实名 real_name > 未填写
     name: str | None = None
     name_source: Literal["declared", "realname", "none"] = "none"
-    phone_masked: str | None = None
+    phone: str | None = None
     # 练习
     practice_total_attempts: int = Field(ge=0)
     practice_first_attempts: int = Field(ge=0)

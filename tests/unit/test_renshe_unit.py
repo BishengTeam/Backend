@@ -781,10 +781,8 @@ async def test_admin_application_list_masks_pii_and_applies_new_filters(monkeypa
     )
 
     item = result.items[0]
-    assert item.id_card_masked == "1101**********002X"
-    assert item.contact_phone_masked == "138****8000"
-    assert "11010519491231002X" not in item.model_dump_json()
-    assert "13800138000" not in item.model_dump_json()
+    assert item.id_card == "11010519491231002X"
+    assert item.contact_phone == "13800138000"
     query_sql = "\n".join(str(query) for query in db.executed)
     assert "renshe_application.submitted_at" in query_sql
     assert "renshe_application.draft_data" in query_sql
@@ -792,7 +790,7 @@ async def test_admin_application_list_masks_pii_and_applies_new_filters(monkeypa
     assert "lower" in query_sql.lower()
 
 
-def test_admin_application_openapi_exposes_filter_and_masked_response_contract():
+def test_admin_application_openapi_exposes_filter_and_plaintext_response_contract():
     app.openapi_schema = None
     schema = app.openapi()
     operation = schema["paths"]["/admin/cert-products/renshe/applications"]["get"]
@@ -809,8 +807,8 @@ def test_admin_application_openapi_exposes_filter_and_masked_response_contract()
     } <= parameter_names
     list_item = schema["components"]["schemas"]["RensheAdminApplicationListItem"]
     assert {
-        "id_card_masked",
-        "contact_phone_masked",
+        "id_card",
+        "contact_phone",
         "payment_status",
         "submitted_at",
     } <= set(list_item["properties"])
