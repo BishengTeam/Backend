@@ -703,12 +703,17 @@ class RensheApplicationService:
                 if application.status not in EDITABLE_APPLICATION_STATUSES or application.frozen_at is not None:
                     raise ConflictException("当前报名不可修改材料")
                 await self._verified_profiles(db, user_id, plan, config)
-                stored = await self.storage.save_source(user_id=user_id, kind=kind, filename=filename, content_type=content_type, data=content)
                 requirement = next((item for item in config["materials"] if item["kind"] == kind), None)
                 if requirement is None:
                     raise BusinessException("当前批次不支持该报名材料上传")
-                from app.domain.renshe.src.index import material_extensions
+                from app.domain.renshe.src.index import MATERIAL_SPECS, material_extensions
 
+                configured_limit = requirement.get("max_bytes")
+                spec = MATERIAL_SPECS.get(kind)
+                if (configured_limit and spec and int(configured_limit) < spec.max_bytes
+                        and len(content) > int(configured_limit)):
+                    raise BusinessException("文件大小超过本批次要求")
+                stored = await self.storage.save_source(user_id=user_id, kind=kind, filename=filename, content_type=content_type, data=content)
                 if stored.extension not in material_extensions(
                     kind, requirement.get("extensions", [])
                 ):

@@ -87,6 +87,8 @@ def material_requirements(config: dict, form: dict) -> list[dict]:
     if not is_level_three(config):
         return [_with_current_extensions(item) for item in config["materials"]]
     branch = selected_path(config, form)
+    if branch.get("materials"):
+        return [_with_current_extensions(item) for item in branch["materials"]]
     result = [
         _with_current_extensions({**item, "required": True})
         for item in config["materials"]

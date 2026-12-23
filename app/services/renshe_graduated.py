@@ -74,6 +74,20 @@ DEGREE_REVIEW_CHECKS = {
 
 
 def review_checks(config: dict, form_data: dict | None = None) -> dict:
+    profile = config.get("rule_profile") or {}
+    if profile.get("configured"):
+        from app.services.renshe_level_three import is_level_three, selected_path
+        if is_level_three(config) and form_data is not None:
+            try:
+                branch = selected_path(config, form_data)
+            except BusinessException:
+                branch = None
+            if branch and branch.get("review_checks"):
+                return {item["key"]: item["description"] for item in branch["review_checks"]}
+        checks = profile.get("review_checks")
+        if isinstance(checks, dict):
+            return dict(checks)
+        return {item["key"]: item["description"] for item in (checks or [])}
     from app.services.renshe_level_three import is_level_three, review_checks as three_checks
     if is_level_three(config):
         return three_checks(config, form_data=form_data)
@@ -162,6 +176,22 @@ def template_path(policy: dict) -> Path:
 
 def activation_errors(config: dict) -> list[str]:
     from app.services.renshe_catalog import find_selection
+    if (config.get("rule_profile") or {}).get("configured"):
+        errors: list[str] = []
+        if not config["rule_profile"].get("adapted"):
+            errors.append("该组合尚未启用或已停用，仅可保存草稿，不能启用或发布招生")
+        if config.get("qualification_rule") == "unadapted" or not config.get("materials"):
+            errors.append("该组合的申报规则尚未配置完整，不能启用或发布招生")
+        if errors:
+            return errors
+        if is_self_reported(config):
+            policy = commitment_policy(config)
+            if policy["commitment_template"]:
+                try:
+                    template_path(policy)
+                except ConflictException as exc:
+                    return [exc.message]
+        return []
     if config.get("selection_id"):
         selected = find_selection(config["selection_id"])
         if selected is None or not selected["adapted"]:
@@ -173,7 +203,15 @@ def activation_errors(config: dict) -> list[str]:
     selected = find_selection(config.get("selection_id"))
     from app.services.renshe_project import selection_configuration
     expected = selection_configuration(selected) if selected and selected["adapted"] else None
-    if expected is None or config.get("materials") != expected["materials"] or config.get("qualification_rule") != expected["qualification_rule"]:
+
+    def _without_unset_bytes(values):
+        return [
+            {key: value for key, value in item.items() if not (key == "max_bytes" and value is None)}
+            for item in values
+        ]
+
+    if (expected is None or _without_unset_bytes(config.get("materials", [])) != _without_unset_bytes(expected["materials"])
+            or config.get("qualification_rule") != expected["qualification_rule"]):
         return ["批次资格规则或材料与所选报考组合不一致，请重新选择对应项目配置；历史批次保持原要求"]
     policy = commitment_policy(config)
     if policy["commitment_template"]:

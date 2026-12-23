@@ -79,7 +79,7 @@ def admission_requirements(config: dict | None = None) -> dict:
         "materials": [
             {
                 **item,
-                "max_size_bytes": MATERIAL_SPECS[item["kind"]].max_bytes if item["kind"] in MATERIAL_SPECS else 0,
+                "max_size_bytes": int(item.get("max_bytes") or MATERIAL_SPECS[item["kind"]].max_bytes) if item["kind"] in MATERIAL_SPECS else 0,
             }
             for item in config["materials"]
         ],
@@ -151,31 +151,80 @@ def graduated_configuration(selection: dict | None = None) -> dict:
     return config
 
 
+def _apply_configured_selection(selection: dict, config: dict) -> None:
+    """Overlay admin-configured texts, materials and review checks on the fixed rules."""
+    profile = config.setdefault("rule_profile", {})
+    profile["configured"] = True
+    if selection["grade"] == 3:
+        paths = profile.get("admission_paths") or []
+        for path in paths:
+            path["configured"] = True
+        union: dict[str, dict] = {}
+        for path in paths:
+            for item in path.get("materials") or []:
+                union.setdefault(item["kind"], {**deepcopy(item), "required": True})
+        for kind, entry in union.items():
+            entry["required"] = all(
+                any(m.get("kind") == kind and m.get("required", True) for m in (path.get("materials") or []))
+                for path in paths
+            )
+        config["materials"] = list(union.values())
+        labels = {item["key"]: item["label"] for path in paths for item in path.get("review_checks", [])}
+        checks = {item["key"]: item["description"] for path in paths for item in path.get("review_checks", [])}
+        profile["review_checks"] = checks
+        profile["check_labels"] = labels
+    else:
+        config["materials"] = deepcopy(selection.get("materials") or [])
+        profile["review_checks"] = {item["key"]: item["description"] for item in selection.get("review_checks") or []}
+        profile["check_labels"] = {item["key"]: item["label"] for item in selection.get("review_checks") or []}
+        if selection.get("export_condition"):
+            profile["export_condition"] = selection["export_condition"]
+    normalized: list[dict] = []
+    for item in config["materials"]:
+        spec = MATERIAL_SPECS[item["kind"]]
+        entry = {**item, "required": bool(item.get("required", True)),
+                 "extensions": sorted(item.get("extensions") or []),
+                 "max_count": 1}
+        limit = int(item.get("max_bytes") or spec.max_bytes)
+        if limit != spec.max_bytes:
+            entry["max_bytes"] = limit
+        else:
+            entry.pop("max_bytes", None)
+        normalized.append(entry)
+    config["materials"] = normalized
+
+
 def selection_configuration(selection: dict) -> dict:
     if selection["grade"] == 3 and selection["adapted"]:
         from app.services.renshe_level_three import configuration
-        return configuration(selection)
-    if selection.get("implementation_ready") and selection["grade"] == 5:
+        config = configuration(selection)
+    elif selection.get("implementation_ready") and selection["grade"] == 5:
         from app.services.renshe_employment import configuration
-        return configuration(selection)
-    if selection["adapted"]:
+        config = configuration(selection)
+    elif selection["adapted"]:
         if selection["application_type"] != "学历型":
             from app.services.renshe_employment import configuration
-            return configuration(selection)
-        return graduated_configuration(selection)
-    # Deliberately empty technical rules: never borrow the default program.
-    return RensheProjectConfiguration(
-        selection_id=selection["selection_id"], rule_profile=selection,
-        occupation_name=selection["occupation_name"], occupation_code=selection["occupation_code"],
-        skill_level=selection["skill_level"], export_skill_level=selection["export_skill_level"],
-        exam_types=["新考"], application_types=[selection["application_type"]],
-        qualification_rule="unadapted", attachment_layout="flat",
-    ).model_dump()
+            config = configuration(selection)
+        else:
+            config = graduated_configuration(selection)
+    else:
+        # Deliberately empty technical rules: never borrow the default program.
+        return RensheProjectConfiguration(
+            selection_id=selection["selection_id"], rule_profile=selection,
+            occupation_name=selection["occupation_name"], occupation_code=selection["occupation_code"],
+            skill_level=selection["skill_level"], export_skill_level=selection["export_skill_level"],
+            exam_types=["新考"], application_types=[selection["application_type"]],
+            qualification_rule="unadapted", attachment_layout="flat",
+        ).model_dump()
+    if selection.get("configured"):
+        _apply_configured_selection(selection, config)
+    return config
 
 
-def supported_programs() -> list[dict]:
+def supported_programs(selection_list: list[dict] | None = None) -> list[dict]:
     """Only fully adapted admission/review/export combinations belong here."""
-    configs = [graduated_configuration()] + [selection_configuration(item) for item in combinations() if item["adapted"] and item["selection_id"] != CURRENT_SELECTION]
+    selection_list = combinations() if selection_list is None else selection_list
+    configs = [graduated_configuration()] + [selection_configuration(item) for item in selection_list if item["adapted"] and item["selection_id"] != CURRENT_SELECTION]
     return [
         {
             **{key: config[key] for key in (
@@ -188,8 +237,68 @@ def supported_programs() -> list[dict]:
     ]
 
 
+def _configured_configuration_errors(config: dict) -> list[str]:
+    from app.services.renshe_employment import is_employment
+    errors: list[str] = []
+    profile = config.get("rule_profile") or {}
+    if profile.get("configured"):
+        if not profile.get("adapted"):
+            errors.append("该职业／工种尚未启用或已停用，仅可保存草稿")
+        for key, label in (("occupation_name", "职业／工种"), ("occupation_code", "职业代码"),
+                           ("skill_level", "技能等级"), ("export_skill_level", "等级导出值")):
+            if not str(config.get(key) or "").strip():
+                errors.append(f"请填写{label}")
+        if not config.get("exam_types") or not set(config["exam_types"]) <= {"新考", "补考"}:
+            errors.append("考试类型需要适配；当前支持新考、补考")
+        allowed_types = {"工龄型", "复合型", "学历型"}
+        if not config.get("application_types") or not set(config["application_types"]) <= allowed_types:
+            errors.append("申报类型需要适配")
+        if config.get("qualification_rule") not in {
+            "related_major_graduated_degree_v1", "documented_employment_v1",
+            "level_five_employment_v1", "level_three_v1",
+        }:
+            errors.append("资格规则尚未适配")
+        materials = config.get("materials", [])
+        kinds = [item["kind"] for item in materials]
+        if not kinds:
+            errors.append("请配置材料清单")
+        if len(kinds) != len(set(kinds)):
+            errors.append("材料类型不能重复")
+        for item in materials:
+            spec = MATERIAL_SPECS.get(item["kind"])
+            limit = item.get("max_bytes")
+            if spec is not None and limit is None:
+                limit = spec.max_bytes
+            if (
+                spec is None
+                or int(item.get("max_count") or 1) != 1
+                or not item.get("extensions")
+                or not set(item["extensions"]) <= spec.extensions
+                or not isinstance(limit, int) or isinstance(limit, bool)
+                or limit <= 0 or limit > spec.max_bytes
+            ):
+                errors.append(f"材料「{item['name']}」的类型、格式或大小需要适配")
+        if config.get("institution_types") and not set(config["institution_types"]) <= set(INSTITUTION_TYPES):
+            errors.append("请选择本期支持的院校类型")
+        if config.get("qualification_rule") in {"related_major_graduated_degree_v1", "level_three_v1"}:
+            if not config.get("institution_types"):
+                errors.append("请选择本期支持的院校类型")
+        levels = config.get("education_levels", [])
+        if not levels or not set(levels) <= set(EDUCATIONS):
+            errors.append("请选择已支持的学历范围")
+        if set(config.get("form_fields", [])) != set(FORM_FIELDS):
+            errors.append("报名字段需要适配；当前必须包含联系电话、通讯地址和邮箱")
+        if is_employment(config):
+            from app.services.renshe_graduated import commitment_policy
+            errors.extend(policy_errors(commitment_policy(config)))
+        return list(dict.fromkeys(errors))
+    return []
+
+
 def configuration_errors(config: dict) -> list[str]:
     errors = []
+    if (config.get("rule_profile") or {}).get("configured"):
+        return _configured_configuration_errors(config)
     if config.get("selection_id"):
         selection = find_selection(config["selection_id"])
         if selection is None or not selection["adapted"]:
@@ -197,7 +306,18 @@ def configuration_errors(config: dict) -> list[str]:
         if any(config.get(key) != selection[key] for key in ("occupation_name", "occupation_code", "skill_level", "export_skill_level")) or config.get("application_types") != [selection["application_type"]]:
             return ["报考组合与系统匹配规则不一致，请使用所选职业、等级及申报类型对应的规则"]
         canonical = selection_configuration(selection)
-        if any(config.get(key) != canonical[key] for key in ("qualification_rule", "materials", "form_fields", "education_levels", "institution_types")):
+
+        def _comparable_materials(values):
+            return [
+                {key: value for key, value in item.items() if not (key == "max_bytes" and value is None)}
+                for item in values
+            ]
+
+        if any(
+            (_comparable_materials(config.get(key)) != _comparable_materials(canonical.get(key))
+             if key == "materials" else config.get(key) != canonical.get(key))
+            for key in ("qualification_rule", "materials", "form_fields", "education_levels", "institution_types")
+        ):
             return ["资格、材料及报名字段须使用服务端匹配规则，不能手工修改"]
     from app.services.renshe_employment import is_employment
     if is_employment(config):
@@ -273,12 +393,16 @@ def _option_key(config: dict) -> str:
     return str(config.get("selection_id") or "legacy")
 
 
-def name_review_notices(name: str, config: dict, configs: list[dict] | None = None) -> list[str]:
+def name_review_notices(name: str, config: dict, configs: list[dict] | None = None,
+                        occupation_names: set[str] | None = None) -> list[str]:
     """Flag explicit conflicting names for humans; never guess a product's identity."""
     configurations = configs or [config]
     own = config.get("occupation_name", "")
-    mentioned = {item["occupation_name"] for item in combinations()
-                 if item["occupation_name"] in name and item["occupation_name"] != own}
+    names = occupation_names if occupation_names is not None else {
+        item["occupation_name"] for item in combinations()
+    }
+    mentioned = {item for item in names
+                 if item in name and item != own}
     notices = [f"名称包含「{item}」，实际工种为「{own}」，请人工核查，不自动改归属" for item in sorted(mentioned)]
     levels = set(re.findall(r"高级技师|中级工|初级工|高级工|技师|五级|四级|三级|二级|一级", name))
     expected = {
@@ -389,16 +513,17 @@ async def is_renshe_plan(db, plan: Plan | None) -> bool:
 
 class RensheProjectService:
     @staticmethod
-    def capabilities() -> dict:
+    def capabilities(selection_list: list[dict] | None = None) -> dict:
         from app.services.renshe_export_definition import export_instructions
+        selection_list = combinations() if selection_list is None else selection_list
         return {
             "default_config": graduated_configuration(),
-            "supported_programs": supported_programs(),
+            "supported_programs": supported_programs(selection_list),
             "combinations": [
                 {**item, "config": selection_configuration(item),
                  "export_instructions": export_instructions(selection_configuration(item)) if item["adapted"] or item.get("implementation_ready") else None,
                  "admission_requirements": admission_requirements(selection_configuration(item))}
-                for item in combinations()
+                for item in selection_list
             ],
             "templates": {"current": {"label": "当前固定25列报名信息模板", "columns": HEADERS}},
             "material_names": MATERIAL_NAMES,
@@ -416,6 +541,12 @@ class RensheProjectService:
             "admission_requirements": admission_requirements(),
             "export_instructions": export_instructions(),
         }
+
+    @staticmethod
+    async def capabilities_async() -> dict:
+        from app.services.renshe_occupation import load_combinations
+        async with get_db_ctx() as db:
+            return RensheProjectService.capabilities(await load_combinations(db))
 
     @staticmethod
     async def latest(db, product_id: int) -> RensheProjectConfig | None:
@@ -473,7 +604,9 @@ class RensheProjectService:
             else {**default_configuration(), "occupation_name": "", "skill_level": ""}
         )
         from app.services.renshe_graduated import commitment_policy, verified_template
+        from app.services.renshe_occupation import catalog_names
         from app.port.exceptions import StorageUnavailableException
+        occupation_names = await catalog_names(db)
         template = commitment_policy(config)["commitment_template"]
         template_error = None
         if template and include_template_metadata:
@@ -542,7 +675,8 @@ class RensheProjectService:
             )
             or 0,
             review_notices=name_review_notices(
-                product.chinese_name, config, configs=configs or None
+                product.chinese_name, config, configs=configs or None,
+                occupation_names=occupation_names,
             ),
             commitment_template=template,
             commitment_template_error=template_error,
@@ -617,6 +751,8 @@ class RensheProjectService:
             "application_types",
         )
         async with get_db_ctx() as db:
+            from app.services.renshe_occupation import load_combinations
+            catalog = await load_combinations(db)
             product = None
             if product_id is not None:
                 product = await db.scalar(
@@ -660,7 +796,7 @@ class RensheProjectService:
                     raise BusinessException("请选择职业／工种和技能等级")
                 selections = []
                 for selection_id in ids:
-                    selection = find_selection(selection_id)
+                    selection = next((item for item in catalog if item["selection_id"] == selection_id), None)
                     if selection is None:
                         raise BusinessException("未找到该报考组合的资料依据，请重新选择")
                     selections.append(selection)
@@ -678,10 +814,15 @@ class RensheProjectService:
                 if not selection_changed:
                     configs = latest_configs
                 else:
+                    import inspect
+                    programs = (
+                        supported_programs(catalog)
+                        if len(inspect.signature(supported_programs).parameters) else supported_programs()
+                    )
                     program = next(
                         (
                             item
-                            for item in supported_programs()
+                            for item in programs
                             if item["occupation_code"] == data.occupation_code
                             and item["skill_level"] == data.skill_level
                         ),
@@ -693,11 +834,20 @@ class RensheProjectService:
             elif data.config is not None:
                 config = data.config.model_dump()
                 if config.get("selection_id"):
-                    selected = find_selection(config["selection_id"])
-                    if selected is None:
-                        raise BusinessException("未找到该报考组合的资料依据")
-                    # The legacy payload must not provide an invented source/profile.
-                    config["rule_profile"] = selected
+                    from app.services.renshe_catalog import find_selection as legacy_find_selection
+                    selected = legacy_find_selection(config["selection_id"])
+                    if selected is not None:
+                        # Historical full-config payloads keep the static rule
+                        # profile they were authored against.
+                        config["rule_profile"] = selected
+                    else:
+                        db_selected = next((item for item in catalog if item["selection_id"] == config["selection_id"]), None)
+                        if db_selected is None:
+                            raise BusinessException("未找到该报考组合的资料依据")
+                        generated = selection_configuration(db_selected)
+                        if config.get("commitment_template") is not None:
+                            generated["commitment_template"] = config["commitment_template"]
+                        config = generated
                 config["commitment_template"] = commitment_policy(config)["commitment_template"]
                 config.update(
                     export_template=(

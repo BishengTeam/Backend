@@ -112,12 +112,13 @@ def material_archive_path(
     return filename
 
 
-def definition_fingerprint(registration: Path, work: Path) -> str:
+def definition_fingerprint(registration: Path, work: Path, programs: list[dict] | None = None) -> str:
     from app.services.renshe_reporting import HEADERS, DEGREE_CONDITION
     from app.services.renshe_export import build_registration_row, RensheExportService
     from app.services.renshe_catalog import combinations
     from app.services.renshe_employment import validate_qualification, cumulative_years
 
+    program_source = combinations() if programs is None else programs
     content = {
         "rule": RULE_ID,
         "headers": HEADERS,
@@ -126,7 +127,7 @@ def definition_fingerprint(registration: Path, work: Path) -> str:
         "dictionary": inspect.getsource(prepare_reporting_workbook),
         "employment_validation": inspect.getsource(validate_qualification) + inspect.getsource(cumulative_years),
         "work_mapping": inspect.getsource(RensheExportService._write_work_history_workbook),
-        "programs": [item for item in combinations() if item["adapted"]],
+        "programs": [item for item in program_source if item["adapted"]],
         "materials": MATERIAL_STEMS,
         "employment": employment_rules(),
         "templates": [
@@ -139,7 +140,7 @@ def definition_fingerprint(registration: Path, work: Path) -> str:
     ).hexdigest()
 
 
-def prepare_reporting_workbook(workbook) -> None:
+def prepare_reporting_workbook(workbook, programs: list[dict] | None = None) -> None:
     """Extend the dictionary on a private copy, retaining 4 sheets/25 columns.
 
     The named range avoids Excel's 255-character literal-list limit. U retains
@@ -149,12 +150,18 @@ def prepare_reporting_workbook(workbook) -> None:
     from openpyxl.workbook.defined_name import DefinedName
     from app.services.renshe_catalog import combinations
 
-    selected = [item for item in combinations() if item["adapted"]]
+    selected = [item for item in (combinations() if programs is None else programs) if item["adapted"]]
     conditions = workbook["申报条件"]
     existing = {(row[0], row[1]) for row in conditions.iter_rows(min_row=2, max_col=2, values_only=True)}
     codes = list(dict.fromkeys(item["occupation_code"] for item in selected))
     for item in selected:
-        for condition in item["source_conditions"]:
+        values = list(item.get("source_conditions") or [])
+        if item.get("export_condition"):
+            values.append(item["export_condition"])
+        for path in item.get("admission_paths") or []:
+            if path.get("export_condition"):
+                values.append(path["export_condition"])
+        for condition in dict.fromkeys(values):
             pair = (item["occupation_code"], condition)
             if pair not in existing:
                 conditions.append(pair)

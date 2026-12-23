@@ -4,7 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 class MaterialRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # ``max_bytes`` is an optional admin override kept only when it is lower
+    # than the fixed format limit; historical dumps must not gain the key.
+    model_config = ConfigDict(extra="allow")
     kind: str = Field(..., max_length=64)
     name: str = Field(..., min_length=1, max_length=64)
     required: bool = True

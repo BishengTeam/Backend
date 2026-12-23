@@ -107,6 +107,9 @@ def build_requirements(config, version, materials):
             correction_fields |= {f"qualification_info.{prefix}.{key}" for key in ("occupation_name", "grade", "title_name", "level", "major", "certificate_number", "issued_on") if (key not in {"title_name", "level", "major"} if group == "skill" else key not in {"occupation_name", "grade"})}
     if branch:
         correction_fields.add("qualification_info.admission_path")
+    labels = profile.get("check_labels") or {}
+    if branch and branch.get("configured"):
+        labels = branch.get("check_labels") or labels
     checks = []
     for key, description in definitions.items():
         group = ("identity" if key in {"identity", "age"} else "photo" if key == "photo" else "commitment" if key == "commitment"
@@ -114,25 +117,26 @@ def build_requirements(config, version, materials):
                  else "education" if key in {"education", "graduated", "major", "report", "training", "institution_evaluation"} and "education" in active_groups
                  else "work" if key in {"employment", "work_proof", "social_security"} and "work" in active_groups else primary)
         related = list(kinds) if key == "identity" else [kind for kind in kinds if MATERIAL_GROUPS.get(kind) == group]
-        checks.append({"key": key, "label": CHECK_TITLES.get(key, "资格核验"), "description": description, "group_id": group,
+        checks.append({"key": key, "label": labels.get(key) or CHECK_TITLES.get(key, "资格核验"), "description": description, "group_id": group,
                        "related_material_kinds": sorted(related), "related_field_paths": GROUPS[group][1]})
     records = {item.kind: item for item in materials}
     material_rules = []
     for item in required:
         record = records.get(item["kind"])
         spec = MATERIAL_SPECS.get(item["kind"])
+        limit = int(item.get("max_bytes") or spec.max_bytes) if spec else 0
         format_spec = (
             material_format_spec(record.extension)
             if record is not None
             else None
         )
         valid = bool(record and not record.is_deleted and record.storage_key and re.fullmatch(r"[a-f0-9]{64}", record.sha256 or "")
-                     and spec and 0 < record.size_bytes <= spec.max_bytes
+                     and spec and 0 < record.size_bytes <= limit
                      and record.extension.lower() in material_extensions(item["kind"], item["extensions"])
                      and record.content_type.split(";", 1)[0].lower() in spec.content_types
                      and format_spec is not None
                      and record.content_type.split(";", 1)[0].lower() in format_spec.content_types)
-        material_rules.append({**item, "group_id": MATERIAL_GROUPS.get(item["kind"], "extra"), "max_bytes": spec.max_bytes if spec else None,
+        material_rules.append({**item, "group_id": MATERIAL_GROUPS.get(item["kind"], "extra"), "max_bytes": limit,
                                "material_id": record.id if record else None, "valid": valid,
                                "error": None if valid else "材料已清理" if record and record.is_deleted else "未提交或材料格式、大小及快照记录无效"})
     path_id = branch["id"] if branch else config.get("selection_id") or config["qualification_rule"]

@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from app.schemas.renshe_project import RensheProjectWrite, RensheProjectResponse, RensheCommitmentTemplateBinding
+from app.schemas.renshe_occupation import RensheOccupationWrite
 from app.services.renshe_project import RensheProjectService
 from app.port.exceptions import BusinessException
 
@@ -65,7 +66,7 @@ async def read_reference(document_id: str, _admin=Depends(SHARED_READ)):
 
 @router.get("/project-capabilities", response_model=APIResponse[dict])
 async def project_capabilities(_admin=Depends(SHARED_READ)):
-    return success(data=RensheProjectService.capabilities())
+    return success(data=await RensheProjectService.capabilities_async())
 
 
 @router.get("/export-template")
@@ -76,9 +77,18 @@ async def download_current_registration_template(_admin=Depends(SHARED_READ)):
     from fastapi.responses import Response
     from openpyxl import load_workbook
     from app.services.renshe_export_definition import prepare_reporting_workbook
+    from app.adapter.database import get_db_ctx
+    from app.services.renshe_occupation import load_combinations
+    try:
+        async with get_db_ctx() as db:
+            catalog_programs = await load_combinations(db)
+    except Exception:
+        # Template download stays usable from offline/CLI contexts without a
+        # database; the static dictionary covers the seeded occupations.
+        catalog_programs = None
     workbook = load_workbook(registration)
     try:
-        prepare_reporting_workbook(workbook)
+        prepare_reporting_workbook(workbook, catalog_programs)
         output = BytesIO()
         workbook.save(output)
     finally:
@@ -109,6 +119,39 @@ async def download_commitment_template(filename: str, _admin=Depends(SHARED_READ
     except ConflictException as exc:
         raise NotFoundException("承诺书模板") from exc
     return FileResponse(path, filename=filename)
+
+
+@router.get("/occupations", response_model=APIResponse[list[dict]])
+async def list_renshe_occupations(_admin=Depends(SHARED_READ)):
+    from app.services.renshe_occupation import RensheOccupationService
+    return success(data=await RensheOccupationService().list())
+
+
+@router.get("/occupation-templates", response_model=APIResponse[dict])
+async def renshe_occupation_templates(_admin=Depends(SHARED_READ)):
+    from app.services.renshe_occupation import RensheOccupationService
+    return success(data=await RensheOccupationService().templates())
+
+
+@router.post("/occupations")
+async def create_renshe_occupation(body: RensheOccupationWrite, admin=Depends(require_permission("cert:renshe"))):
+    from app.services.renshe_occupation import RensheOccupationService
+    return success(data=await RensheOccupationService().create(body.model_dump(), admin_id=admin.id))
+
+
+@router.put("/occupations/{occupation_id}")
+async def update_renshe_occupation(occupation_id: int, body: RensheOccupationWrite, admin=Depends(require_permission("cert:renshe"))):
+    from app.services.renshe_occupation import RensheOccupationService
+    return success(data=await RensheOccupationService().update(
+        occupation_id, body.model_dump(), admin_id=admin.id
+    ))
+
+
+@router.delete("/occupations/{occupation_id}")
+async def delete_renshe_occupation(occupation_id: int, admin=Depends(require_permission("cert:renshe"))):
+    from app.services.renshe_occupation import RensheOccupationService
+    await RensheOccupationService().delete_draft(occupation_id, admin_id=admin.id)
+    return success(message="草稿职业／工种已删除")
 
 
 @router.get("/projects", response_model=APIResponse[list[RensheProjectResponse]])

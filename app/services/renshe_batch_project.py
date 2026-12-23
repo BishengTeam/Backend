@@ -172,7 +172,7 @@ async def _validated_project_rows(db: AsyncSession, inputs) -> list[dict]:
         seen.add(item.product_id)
         product = await db.get(CertProduct, item.product_id)
         if product is None or product.type != "renshe":
-            raise BusinessException("仅可选择人社认证项目")
+            raise BusinessException("仅可选择职业技能等级认证项目")
         if not product.is_active:
             raise BusinessException(f"项目已下架：{product.chinese_name}")
         if getattr(product, "renshe_status", None) != "available":

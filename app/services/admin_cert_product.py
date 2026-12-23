@@ -21,7 +21,7 @@ from app.schemas.common import PaginatedData
 
 TYPE_LABELS: dict[str, str] = {
     "h3c": "H3C 认证",
-    "renshe": "人社认证",
+    "renshe": "职业技能等级认证",
     "nisp": "NISP 认证",
     "sangfor": "深信服认证",
 }
@@ -307,7 +307,7 @@ class AdminCertProductService:
                     forbidden = set(update_data) - RENSHE_DISPLAY_EDITABLE_FIELDS
                     if forbidden:
                         raise BusinessException(
-                            "人社认证仅允许修改展示名称、介绍、封面和启用状态"
+                            "职业技能等级认证仅允许修改展示名称、介绍、封面和启用状态"
                         )
                 update_data.pop("prices", None)
                 for field, value in update_data.items():

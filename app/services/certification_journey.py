@@ -17,7 +17,7 @@ from app.models.certification_journey import CertificationJourneyContent
 from app.port.exceptions import BusinessException, ConflictException, NotFoundException
 from app.schemas.certification_journey import JourneyContent
 
-LABELS = {"h3c": "H3C认证", "nisp": "NISP认证", "renshe": "人社认证", "sangfor": "深信服认证"}
+LABELS = {"h3c": "H3C认证", "nisp": "NISP认证", "renshe": "职业技能等级认证", "sangfor": "深信服认证"}
 DEFAULT_TEXT = {
     "h3c": "请使用本人实名资料报名，并根据所选科目及报名方式准备材料。学生报名须选择学信网验证码或学院盖章学籍证明核验方式；考券报名须提供考券号及证明。",
     "nisp": "请核对报考级别并使用本人实名资料报名。准备身份证双面PDF、二寸蓝底JPG照片；二级另需学籍报告PDF及二级申请表PDF。",

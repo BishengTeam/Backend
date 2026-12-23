@@ -346,7 +346,7 @@ class RensheRefundService:
                 response.registration_no = f"RS-{application.id}"
                 response.batch_id = plan.id
                 response.batch_name = plan.name
-                response.product_label = plan.project_name or (product.chinese_name if product is not None else "人社认证")
+                response.product_label = plan.project_name or (product.chinese_name if product is not None else "职业技能等级认证")
                 items.append(response)
             return PaginatedDataWithCounts[RensheRefundResponse](
                 items=items,

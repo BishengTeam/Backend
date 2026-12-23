@@ -58,6 +58,7 @@ class AdminCertProductTypeTests(unittest.TestCase):
             encoding="utf-8"
         )
 
+        self.assertEqual(TYPE_LABELS.get("renshe"), "职业技能等级认证")
         self.assertEqual(TYPE_LABELS.get("nisp"), "NISP 认证")
         self.assertEqual(TYPE_LABELS.get("sangfor"), "深信服认证")
         self.assertIn("nisp / sangfor", api_source)

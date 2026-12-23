@@ -704,7 +704,7 @@ class PlanService:
                 from app.services.renshe_export import RensheExportService
                 RensheExportService._template_paths()
                 if not await self._renshe_product_active(db, plan.product_type):
-                    raise BusinessException("人社认证已停用，不能发布新批次")
+                    raise BusinessException("职业技能等级认证已停用，不能发布新批次")
                 version = await db.get(RensheProjectConfig, plan.renshe_config_id) if plan.renshe_config_id else None
                 product = await db.scalar(select(CertProduct).where(CertProduct.code == plan.product_type).with_for_update())
                 if version is None or product is None or version.product_id != product.id or version.config != plan.renshe_config:

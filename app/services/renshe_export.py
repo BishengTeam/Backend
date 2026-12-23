@@ -144,16 +144,24 @@ def build_registration_row(candidate: ExportCandidate, plan: Plan) -> list[objec
     config = candidate.config or batch_configuration(plan)
     application_type = (config.get("application_types") or [plan.application_type])[0]
     exam_type = (config.get("exam_types") or [plan.exam_type])[0]
-    selected = next((item for item in combinations() if item["occupation_code"] == config["occupation_code"]
-                     and item["skill_level"] == config["skill_level"] and item["application_type"] == application_type), None)
-    if selected is None or not selected["adapted"]:
-        raise BusinessException("该报考组合尚未完成导出适配")
-    # Existing batches retain their frozen condition when source text evolves.
-    condition = (config.get("rule_profile", {}).get("source_conditions") or selected["source_conditions"])[0]
+    profile = config.get("rule_profile") or {}
+    if profile.get("configured"):
+        if not profile.get("adapted"):
+            raise BusinessException("该报考组合尚未完成导出适配")
+        condition = (profile.get("export_condition")
+                     or (profile.get("source_conditions") or [""])[0])
+    else:
+        selected = next((item for item in combinations() if item["occupation_code"] == config["occupation_code"]
+                         and item["skill_level"] == config["skill_level"] and item["application_type"] == application_type), None)
+        if selected is None or not selected["adapted"]:
+            raise BusinessException("该报考组合尚未完成导出适配")
+        # Existing batches retain their frozen condition when source text evolves.
+        condition = (config.get("rule_profile", {}).get("source_conditions") or selected["source_conditions"])[0]
     realname, form = candidate.realname_snapshot, candidate.form_data
     from app.services.renshe_level_three import is_level_three, selected_path
     if is_level_three(config):
-        condition = selected_path(config, form)["condition"]
+        branch = selected_path(config, form)
+        condition = branch.get("export_condition") or branch["condition"]
     education = form.get("education_info") or candidate.student_snapshot
     info = form.get("reporting_info") or {}
     validate_reporting(info, {}, config=config)
@@ -266,6 +274,8 @@ class RensheExportService:
             else:
                 batch_configuration(plan)
             current_templates = self._template_paths()
+            from app.services.renshe_occupation import load_combinations
+            catalog_programs = await load_combinations(db)
             await self._assert_export_window_open(db, plan)
 
             # A double click or two browser tabs must not enqueue unbounded
@@ -282,7 +292,7 @@ class RensheExportService:
                 .limit(1)
             )
             if active_job is not None:
-                if active_job.definition_fingerprint != definition_fingerprint(*current_templates):
+                if active_job.definition_fingerprint != definition_fingerprint(*current_templates, catalog_programs):
                     raise ConflictException("存在旧规则在途任务，请先处理该任务后再新建当前规则导出")
 
             candidates = await self._eligible_candidate_rows(db, plan_id)
@@ -329,7 +339,7 @@ class RensheExportService:
             job = RensheExportJob(
                 plan_id=plan_id,
                 project_config_id=plan.renshe_config_id,
-                definition_fingerprint=definition_fingerprint(*current_templates),
+                definition_fingerprint=definition_fingerprint(*current_templates, catalog_programs),
                 generation_no=generation_no,
                 requested_by_admin_id=admin_id,
                 status="queued",
@@ -481,7 +491,14 @@ class RensheExportService:
                 raise NotFoundException("人社导出任务")
             if job.status != "failed":
                 raise ConflictException("只有失败的导出任务可以重试")
-            if job.definition_fingerprint != definition_fingerprint(*self._template_paths()):
+            from app.services.renshe_occupation import load_combinations
+            try:
+                catalog_programs = await load_combinations(db)
+            except Exception:
+                # Lightweight/faked sessions used by offline jobs have no catalog
+                # tables; the static fingerprint remains the legacy contract.
+                catalog_programs = None
+            if job.definition_fingerprint != definition_fingerprint(*self._template_paths(), catalog_programs):
                 raise ConflictException("导出规则或模板已更新，请新建导出任务；原任务产物保留")
             job.status = "queued"
             job.candidate_processed = 0
@@ -889,9 +906,11 @@ class RensheExportService:
 
     async def _run_claimed_job(self, job_id: int) -> None:
         template_registration, template_work = self._template_paths()
+        from app.services.renshe_occupation import load_combinations
         async with get_db_ctx() as db:
             job = await db.get(RensheExportJob, job_id)
-            if job is None or job.definition_fingerprint != definition_fingerprint(template_registration, template_work):
+            catalog_programs = await load_combinations(db)
+            if job is None or job.definition_fingerprint != definition_fingerprint(template_registration, template_work, catalog_programs):
                 raise ConflictException("导出规则或模板已更新，请新建导出任务；原任务产物保留")
         # One private template copy per job prevents mixed volumes if deployed
         # files are replaced while this worker is generating an archive.
@@ -900,11 +919,12 @@ class RensheExportService:
             work = Path(raw) / WORK_HISTORY_TEMPLATE_NAME
             await asyncio.to_thread(shutil.copyfile, template_registration, registration)
             await asyncio.to_thread(shutil.copyfile, template_work, work)
-            if definition_fingerprint(registration, work) != job.definition_fingerprint:
+            if definition_fingerprint(registration, work, catalog_programs) != job.definition_fingerprint:
                 raise ConflictException("复制导出模板时文件已变化，请新建导出任务")
-            await self._run_current_job(job_id, registration, work)
+            await self._run_current_job(job_id, registration, work, catalog_programs)
 
-    async def _run_current_job(self, job_id: int, template_registration: Path, template_work: Path) -> None:
+    async def _run_current_job(self, job_id: int, template_registration: Path, template_work: Path,
+                               catalog_programs: list[dict] | None = None) -> None:
         old_keys: list[str] = []
         async with get_db_ctx() as db:
             old_keys = list(
@@ -961,6 +981,7 @@ class RensheExportService:
                 candidates=volume_candidates,
                 registration_template=template_registration,
                 work_template=template_work,
+                catalog_programs=catalog_programs,
             )
             await self._complete_volume(
                 job_id=job_id,
@@ -1029,6 +1050,7 @@ class RensheExportService:
         candidates: list[ExportCandidate],
         registration_template: Path,
         work_template: Path,
+        catalog_programs: list[dict] | None = None,
     ) -> tuple[int, str]:
         with tempfile.TemporaryDirectory(prefix=f"renshe-export-{job_id}-{volume_no}-") as raw:
             temp_root = Path(raw)
@@ -1042,6 +1064,7 @@ class RensheExportService:
                 registration_path,
                 candidates,
                 plan,
+                catalog_programs,
             )
             from app.services.renshe_employment import is_employment
             fallback_config = (
@@ -1147,6 +1170,7 @@ class RensheExportService:
         output_path: Path,
         candidates: list[ExportCandidate],
         plan: Plan,
+        catalog_programs: list[dict] | None = None,
     ) -> None:
         try:
             from openpyxl import load_workbook
@@ -1155,7 +1179,7 @@ class RensheExportService:
         workbook = load_workbook(template_path)
         try:
             from app.services.renshe_export_definition import prepare_reporting_workbook
-            prepare_reporting_workbook(workbook)
+            prepare_reporting_workbook(workbook, catalog_programs)
             worksheet = workbook["Sheet1"]
             for row_no, candidate in enumerate(candidates, start=2):
                 values = build_registration_row(candidate, plan)

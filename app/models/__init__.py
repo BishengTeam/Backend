@@ -111,6 +111,7 @@ from app.models.deployment_acceptance import (
 
 from app.models.cert_product import CertProduct
 from app.models.renshe_project import RensheProjectConfig
+from app.models.renshe_occupation import RensheOccupation, RensheOccupationPath
 from app.models.cert_product_catalog import CertProductCatalog
 from app.models.cert_exchange import (
     CertExchangeBatch,
