@@ -455,6 +455,17 @@ async def test_graduated_http_upload_download_and_draft_ownership(
             assert response.status_code == 200, response.text
             uploaded = response.json()["data"]
             assert uploaded["original_filename"] == "承诺书.pdf"
+            for kind, filename in (
+                ("id_card_front", "正面.jpeg"),
+                ("id_card_back", "反面.jpeg"),
+                ("registration_portrait", "证件照.jpeg"),
+            ):
+                response = await client.post(
+                    f"/api/renshe/batches/{batch.id}/materials/{kind}",
+                    files={"file": (filename, b"\xff\xd8\xfffixture", "image/jpeg")},
+                )
+                assert response.status_code == 200, response.text
+                assert response.json()["data"]["kind"] == kind
             downloaded = await client.get(
                 f"/api/renshe/batches/{batch.id}/commitment-template"
             )

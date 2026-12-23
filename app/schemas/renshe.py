@@ -30,6 +30,7 @@ RensheMaterialKind = Literal[
     "education_proof",
 ]
 RensheApplicationMaterialKind = Literal[
+    "id_card_front", "id_card_back", "portrait",
     "work_proof",
     "registration_portrait", "graduation_certificate", "education_report", "commitment_letter",
     "social_security_proof", "xuexin_registration", "education_proof",
