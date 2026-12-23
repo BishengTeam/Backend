@@ -340,12 +340,11 @@ class RensheApplicationService:
                 db.add(version)
                 await db.flush()
 
-                source_materials = ({
-                    "id_card_front": realname.id_card_front_oss,
-                    "id_card_back": realname.id_card_back_oss,
-                    "portrait": realname.avatar_oss,
-                    **{kind: metadata["storage_key"] for kind, metadata in application.draft_data.get("materials", {}).items()},
-                } if graduated else self._material_sources(realname, student))
+                # 本人上传的全部报名材料；身份证正反面、免冠照/证件照不再复用实名认证照片。
+                source_materials = (
+                    {kind: metadata["storage_key"] for kind, metadata in application.draft_data.get("materials", {}).items()}
+                    if graduated else self._material_sources(realname, student)
+                )
                 from app.services.renshe_level_three import material_requirements
                 for requirement in material_requirements(config, application.draft_data):
                     kind = requirement["kind"]
@@ -670,9 +669,7 @@ class RensheApplicationService:
                         batch_project_id=application.batch_project_id,
                     )
                 config = await self._project_config(db, plan, resolved_project)
-                upload_kinds = {item["kind"] for item in config["materials"]} - {
-                    "id_card_front", "id_card_back", "portrait"
-                }
+                upload_kinds = {item["kind"] for item in config["materials"]}
                 if not is_self_reported(config) or kind not in upload_kinds:
                     raise BusinessException("当前批次不支持该报名材料上传")
                 if (

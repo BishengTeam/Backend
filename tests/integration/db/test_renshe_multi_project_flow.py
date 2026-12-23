@@ -111,8 +111,6 @@ async def multi_project_batch(env, monkeypatch):
 async def upload_project_materials(service, plan_id, config, batch_project_id=None):
     for requirement in config["materials"]:
         kind = requirement["kind"]
-        if kind in {"id_card_front", "id_card_back", "portrait"}:
-            continue
         pdf = kind in {"education_report", "xuexin_registration", "commitment_letter"}
         await service.upload_application_material(
             1,

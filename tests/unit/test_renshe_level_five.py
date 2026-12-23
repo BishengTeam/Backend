@@ -161,9 +161,11 @@ async def test_five_path_material_review_and_export(isolated, monkeypatch, occup
     draft = await service.save_draft(1, form(batch.id, batch.occupation_name))
 
     async def upload(kind):
-        pdf = kind != "registration_portrait"
+        pdf = kind not in {"registration_portrait", "id_card_front", "id_card_back"}
         await service.upload_application_material(1, batch.id, kind, filename="证明.pdf" if pdf else "照片.jpg", content_type="application/pdf" if pdf else "image/jpeg", content=b"%PDF-1.4\nfixture" if pdf else b"\xff\xd8\xfffixture")
 
+    await upload("id_card_front")
+    await upload("id_card_back")
     await upload("registration_portrait")
     await upload("commitment_letter")
     with pytest.raises(BusinessException, match="工龄证明"):
@@ -214,9 +216,7 @@ async def test_paid_five_correction_after_registration_closes_keeps_first_age_an
     applicant = RensheApplicationService(isolated.storage)
     draft = await applicant.save_draft(1, form(batch.id))
     for item in batch.renshe_config["materials"]:
-        if item["kind"].startswith("id_card_"):
-            continue
-        pdf = item["kind"] != "registration_portrait"
+        pdf = item["kind"] not in {"registration_portrait", "id_card_front", "id_card_back"}
         await applicant.upload_application_material(1, batch.id, item["kind"], filename="材料.pdf" if pdf else "照片.jpg", content_type="application/pdf" if pdf else "image/jpeg", content=b"%PDF-1.4\nfixture" if pdf else b"\xff\xd8\xfffixture")
     submitted = await applicant.submit(1, draft.id)
     await pay(isolated, submitted)

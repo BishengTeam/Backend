@@ -59,8 +59,6 @@ async def employment_batch(env, monkeypatch, occupation="information_security", 
     service = RensheApplicationService(env.storage)
     for item in batch.renshe_config["materials"]:
         kind = item["kind"]
-        if kind.startswith("id_card_"):
-            continue
         pdf = kind in {"work_proof", "social_security_proof", "commitment_letter"}
         await service.upload_application_material(1, batch.id, kind, filename="合并原件.jpg" if not pdf else "证明.pdf", content_type="application/pdf" if pdf else "image/jpeg", content=b"%PDF-1.4\nfixture" if pdf else b"\xff\xd8\xfffixture")
     return project, batch, service

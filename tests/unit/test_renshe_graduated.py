@@ -104,7 +104,7 @@ def draft_payload(batch, **changes):
 
 async def uploads(service, batch, *, exclude=()):
     for kind in [item["kind"] for item in batch.renshe_config["materials"]]:
-        if kind in {"id_card_front", "id_card_back", "portrait", *exclude}:
+        if kind in exclude:
             continue
         pdf = kind in {"education_report", "xuexin_registration", "education_report", "commitment_letter"}
         await service.upload_application_material(
@@ -488,3 +488,49 @@ async def test_graduated_http_upload_download_and_draft_ownership(
             ).status_code == 404
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_photos_are_uploaded_per_application_and_never_reuse_realname(
+    isolated, monkeypatch
+):  # noqa: F811
+    env = isolated
+    _, batch = await graduated_batch(env, monkeypatch)
+    service = RensheApplicationService(env.storage)
+    draft = await service.save_draft(1, draft_payload(batch))
+    with pytest.raises(BusinessException, match="请上传"):
+        await service.submit(1, draft.id)
+    for kind, filename in (
+        ("id_card_front", "正面.jpeg"),
+        ("id_card_back", "反面.jpeg"),
+        ("registration_portrait", "一寸白底证件照.jpeg"),
+    ):
+        uploaded = await service.upload_application_material(
+            1,
+            batch.id,
+            kind,
+            filename=filename,
+            content_type="image/jpeg",
+            content=b"\xff\xd8\xfffixture",
+        )
+        assert uploaded["kind"] == kind
+    await uploads(
+        service, batch, exclude=("id_card_front", "id_card_back", "registration_portrait")
+    )
+    submitted = await service.submit(1, draft.id)
+    async with env.db() as db:
+        identity = await db.scalar(select(UserRealname))
+        rows = {
+            row.kind: row
+            for row in (
+                await db.execute(
+                    select(RensheMaterial).where(
+                        RensheMaterial.version_id == submitted.version.id
+                    )
+                )
+            ).scalars()
+        }
+        assert {"id_card_front", "id_card_back", "registration_portrait"} <= set(rows)
+        assert rows["id_card_front"].storage_key != identity.id_card_front_oss
+        assert rows["id_card_back"].storage_key != identity.id_card_back_oss
+        assert rows["registration_portrait"].storage_key != identity.avatar_oss

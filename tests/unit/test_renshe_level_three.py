@@ -151,8 +151,6 @@ async def test_full_path_material_review_and_actual_zip(isolated, monkeypatch, p
     requirements = material_requirements(batch.renshe_config, data)
     for requirement in requirements:
         kind = requirement["kind"]
-        if kind.startswith("id_card_"):
-            continue
         with pytest.raises(BusinessException, match="请上传"):
             await applicant.submit(1, draft.id)
         pdf = ".pdf" in requirement["extensions"] and kind not in {"registration_portrait", "graduation_certificate"}
@@ -205,8 +203,7 @@ async def test_paid_branch_correction_reuses_order_and_only_snapshots_current_ma
         await applicant.upload_application_material(1, batch.id, kind, filename="材料.pdf" if pdf else "材料.jpg", content_type="application/pdf" if pdf else "image/jpeg", content=b"%PDF-1.4\nfixture" if pdf else b"\xff\xd8\xfffixture")
 
     for item in material_requirements(batch.renshe_config, data):
-        if not item["kind"].startswith("id_card_"):
-            await upload(item["kind"], item["extensions"])
+        await upload(item["kind"], item["extensions"])
     submitted = await applicant.submit(1, draft.id)
     await pay(isolated, submitted)
     await RensheReviewService().review(reviewer_id=1, application_id=draft.id, stage="initial", data=RensheReviewCreate(
