@@ -644,7 +644,7 @@ def test_export_row_uses_material_snapshot_and_current_fixed_columns():
     row = build_registration_row(candidate, Plan(product_type="RS-ZY", name="批次", exam_type="新考", application_type="学历型", **{key: config[key] for key in ('occupation_name', 'occupation_code', 'skill_level')}))
     assert len(row) == 25
     assert row[5] == "社会人员"
-    assert row[6] == "大学本科"
+    assert row[6] == "大学"
     assert row[12] == "职工"
     assert row[14] == "四级"
     from app.services.renshe_reporting import DEGREE_CONDITION

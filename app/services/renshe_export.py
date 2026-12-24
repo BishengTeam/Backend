@@ -53,7 +53,7 @@ from app.schemas.renshe import (
 from app.services.renshe_project import batch_configuration, is_renshe_plan
 from app.models.renshe_project import RensheProjectConfig
 from app.services.renshe_graduated import is_self_reported
-from app.services.renshe_reporting import EDUCATIONS, report_date, validate_row, validate_snapshot, assert_template, validate_reporting
+from app.services.renshe_reporting import education_label, report_date, validate_row, validate_snapshot, assert_template, validate_reporting
 from app.services.renshe_export_definition import (
     BATCH_INFO_FILENAME,
     REGISTRATION_TEMPLATE_NAME,
@@ -168,7 +168,7 @@ def build_registration_row(candidate: ExportCandidate, plan: Plan) -> list[objec
     title = (form.get("qualification_info") or {}).get("title_certificate") or {}
     values = [realname.get("real_name"), realname.get("gender"), realname.get("birth_date"),
               "居民身份证", realname.get("id_card_number"), info.get("candidate_source") or "社会人员",
-              EDUCATIONS.get((form.get("qualification_info") or {}).get("cultural_education") or education.get("education")), info.get("ethnicity"), info.get("political_status"),
+              education_label((form.get("qualification_info") or {}).get("cultural_education") or education.get("education")), info.get("ethnicity"), info.get("political_status"),
               form.get("contact_phone"), form.get("mailing_address"), info.get("work_unit"), info.get("occupation_status"),
               config["occupation_name"], config["export_skill_level"], title.get("major"), "初级职称" if title else None, report_date(info, {"work_date_required": config.get("application_types") != ["学历型"]}), float(info["occupation_years"]),
               config["occupation_code"], condition, application_type, exam_type, info.get("social_insurance_unit"), form.get("email")]

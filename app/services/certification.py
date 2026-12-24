@@ -27,6 +27,8 @@ CERT_PRODUCT_VENDOR_MAP = {
 
 def is_public_cert_product(product: CertProduct) -> bool:
     """Use the same product eligibility as the dedicated registration catalogs."""
+    if getattr(product, "deleted_at", None) is not None:
+        return False
     if not product.is_active:
         return False
     if product.type not in CERT_PRODUCT_VENDOR_MAP:

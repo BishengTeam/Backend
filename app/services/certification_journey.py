@@ -139,7 +139,14 @@ class CertificationJourneyService:
             return await self.catalog_in_db(db, vendor, admin=admin)
 
     async def catalog_in_db(self, db, vendor, *, admin=False):
-        products = list((await db.scalars(select(CertProduct).where(CertProduct.type == vendor).order_by(CertProduct.sort_order.desc(), CertProduct.id))).all())
+        products = list((await db.scalars(
+            select(CertProduct)
+            .where(
+                CertProduct.type == vendor,
+                CertProduct.deleted_at.is_(None),
+            )
+            .order_by(CertProduct.sort_order.desc(), CertProduct.id)
+        )).all())
         if not admin:
             products = [item for item in products if item.is_active and (vendor != "renshe" or item.renshe_status == "available")]
         codes = [item.code for item in products]
@@ -184,6 +191,7 @@ class CertificationJourneyService:
                         RensheBatchProject.plan_id == plan.id,
                         RensheBatchProject.is_active.is_(True),
                         CertProduct.type == "renshe",
+                        CertProduct.deleted_at.is_(None),
                         *([] if admin else [
                             CertProduct.is_active.is_(True),
                             CertProduct.renshe_status == "available",
@@ -234,7 +242,10 @@ class CertificationJourneyService:
                 batch_products = (await db.execute(
                     select(H3cBatchProduct, CertProduct)
                     .join(CertProduct, CertProduct.id == H3cBatchProduct.product_id)
-                    .where(H3cBatchProduct.batch_id == batch.id)
+                    .where(
+                        H3cBatchProduct.batch_id == batch.id,
+                        CertProduct.deleted_at.is_(None),
+                    )
                     .order_by(H3cBatchProduct.id)
                 )).all()
                 now_ts, start_ts, end_ts = datetime.now(timezone.utc), utc(plan.apply_start), utc(plan.apply_end)
@@ -308,6 +319,7 @@ class CertificationJourneyService:
                     .where(
                         H3cExamBatch.plan_id == plan.id,
                         CertProduct.type == vendor,
+                        CertProduct.deleted_at.is_(None),
                     )
                     .limit(1)
                 )
@@ -316,6 +328,7 @@ class CertificationJourneyService:
                     select(CertProduct).where(
                         CertProduct.code == plan.product_type,
                         CertProduct.type == vendor,
+                        CertProduct.deleted_at.is_(None),
                     )
                 )
             if product is None:

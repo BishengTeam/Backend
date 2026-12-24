@@ -42,6 +42,23 @@ async def list_exam_batches() -> APIResponse[list[H3cUserExamBatchResponse]]:
     return success(data=await H3cRegistrationService().list_user_batches())
 
 
+@router.get(
+    "/exam-options",
+    response_model=APIResponse[dict],
+    summary="获取 H3C 报名阶段可选考试时间",
+)
+async def list_registration_exam_options(
+    batch_id: int = Query(..., gt=0),
+    batch_product_id: int | None = Query(None, gt=0),
+    _current_user: User = Depends(get_current_user),
+) -> APIResponse[dict]:
+    return success(
+        data=await H3cRegistrationService().registration_exam_options(
+            batch_id, batch_product_id
+        )
+    )
+
+
 @router.post(
     "/materials",
     response_model=APIResponse[H3cMaterialUploadResponse],

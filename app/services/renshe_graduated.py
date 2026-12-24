@@ -318,6 +318,8 @@ def validate_education(info: dict | None, config: dict) -> dict:
         raise BusinessException(
             "请完整填写已取得毕业证的学历信息，毕业日期不得晚于今天"
         ) from exc
+    if data["education"] == "higher_vocational":
+        data["education"] = "associate"
     if data["institution_type"] not in config["institution_types"]:
         raise BusinessException("本批次不支持该院校类型")
     if data["education"] not in config["education_levels"]:

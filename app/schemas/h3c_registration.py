@@ -1,7 +1,7 @@
 from __future__ import annotations
 from app.schemas.registration_payment import RegistrationPaymentSummary
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -249,6 +249,9 @@ class H3cOrderCreate(BaseModel):
     coupon_proof_key: str | None = Field(None, min_length=1, max_length=512)
     student_proof_key: str | None = Field(None, min_length=1, max_length=512)
     student_verification_method: H3cStudentVerificationMethod | None = None
+    exam_schedule_id: int | None = Field(None, gt=0)
+    exam_slot_id: int | None = Field(None, gt=0)
+    exam_date: date | None = None
 
     @field_validator("verify_code", mode="before")
     @classmethod
@@ -266,6 +269,15 @@ class H3cOrderCreate(BaseModel):
         if self.registration_type == "full":
             if any((self.coupon_code, self.verify_code, self.coupon_proof_key, self.student_proof_key)):
                 raise ValueError("全额报名不能提交考券或学生证明材料")
+        exam_selection = (
+            self.exam_schedule_id,
+            self.exam_slot_id,
+            self.exam_date,
+        )
+        if any(item is not None for item in exam_selection) and not all(
+            item is not None for item in exam_selection
+        ):
+            raise ValueError("请完整选择考试时间")
         return self
 
 

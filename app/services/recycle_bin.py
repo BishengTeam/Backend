@@ -4,8 +4,8 @@
   purge_expired_recycle_bin() 自动永久删除。
 - 永久删除策略：无引用物理删；被学生数据引用的转「墓碑」（清空展示字段保留行，
   维持外键引用不断链）。归档条目只陈列、不倒计时、永不清除。
-- 未纳入本模块的删除操作：prices/coupons/cert_products/certifications/points_mall
-  （is_active 下架类）、plan/renshe 项目/quiz_category（草稿守卫删除且带部分唯一索引）、
+- 未纳入本模块的删除操作：prices/coupons/certifications/points_mall
+  （is_active 下架类）、plan/quiz_category（草稿守卫删除且带部分唯一索引）、
   user（is_active 禁用走回收站用户页签，注销用户不进回收站）。
 """
 
@@ -61,7 +61,9 @@ from app.domain.content.src.index import (
     Training,
     Zone,
 )
+from app.domain.order.src.index import Order, PriceConfig
 from app.domain.plan.src.index import Plan
+from app.models.cert_product import CertProduct
 from app.models.cert_exchange import CertExchangeBatch
 from app.port.exceptions import BusinessException, ForbiddenException, NotFoundException
 from app.domain.user.src.index import User
@@ -73,6 +75,13 @@ TOMBSTONE_TEXT = "（已永久删除）"
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    """SQLite 读回的时间没有 tzinfo，按 UTC 解释以兼容单元测试环境。"""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 def soft_delete_row(obj, *, now: datetime | None = None) -> None:
@@ -164,6 +173,19 @@ TRASH_MODULES: dict[str, TrashModuleSpec] = {
         TrashModuleSpec("quiz_library", "题库", QuizLibrary, "name", "quiz_library_manage",
                         "tombstone", {"name": TOMBSTONE_TEXT, "name_reserved": False},
                         library_scoped=True),
+        TrashModuleSpec(
+            "cert_product", "认证产品", CertProduct, "chinese_name", "content:write",
+            "tombstone",
+            {
+                "name": TOMBSTONE_TEXT,
+                "chinese_name": TOMBSTONE_TEXT,
+                "description": None,
+                "home_cover_url": None,
+                "coupon_price_cents": None,
+                "student_price_cents": None,
+                "full_price_cents": None,
+            },
+        ),
         TrashModuleSpec("cert_exchange", "证书置换批次", CertExchangeBatch, "title",
                         "cert_exchange:write"),
     ]
@@ -250,6 +272,42 @@ async def _course_chapter_has_refs(db, chapter_id: int) -> bool:
     return await _has_reference(db, UserChapterProgress, UserChapterProgress.chapter_id, chapter_id)
 
 
+async def _cert_product_has_refs(db, product: CertProduct) -> bool:
+    """产品有批次、订单、报名、考试安排或项目配置引用时只能转墓碑。"""
+    from app.domain.exam.src.index import ExamScheduleSubject
+    from app.domain.h3c.src.index import H3cBatchProduct
+    from app.domain.renshe.src.index import RensheBatchProject
+    from app.models.renshe_project import RensheProjectConfig
+
+    if await _has_reference(db, Plan, Plan.product_type, product.code):
+        return True
+    if await _has_reference(db, Order, Order.product_type, product.code):
+        return True
+    checks = [
+        (H3cBatchProduct, H3cBatchProduct.product_id, product.id),
+        (ExamScheduleSubject, ExamScheduleSubject.product_id, product.id),
+        (RensheBatchProject, RensheBatchProject.product_id, product.id),
+        (RensheProjectConfig, RensheProjectConfig.product_id, product.id),
+        (CertExchangeBatch, CertExchangeBatch.cert_product_id, product.id),
+    ]
+    for model, column, value in checks:
+        if await _has_reference(db, model, column, value):
+            return True
+    return False
+
+
+async def _purge_cert_product(db, product: CertProduct) -> str:
+    """到期认证产品：无引用物理删，存在历史引用时清空展示内容并保留行。"""
+    await db.execute(delete(PriceConfig).where(PriceConfig.product_type == product.code))
+    if await _cert_product_has_refs(db, product):
+        _apply_tombstone(product, TRASH_MODULES["cert_product"])
+        product.is_active = False
+        product.restore_until = None
+        return "tombstone"
+    await db.delete(product)
+    return "physical"
+
+
 async def _quiz_question_has_refs(db, question_id: int) -> bool:
     checks = [
         (QuizPracticeSessionQuestion, QuizPracticeSessionQuestion.question_id),
@@ -322,6 +380,8 @@ async def _purge_quiz_question(db, question: QuizQuestion) -> str:
 
 
 async def _purge_generic(db, spec: TrashModuleSpec, obj) -> str:
+    if spec.key == "cert_product":
+        return await _purge_cert_product(db, obj)
     if spec.purge_policy != "tombstone":
         await db.delete(obj)
         return "physical"
@@ -352,7 +412,12 @@ class RecycleBinService:
 
     # -- 查询 ---------------------------------------------------------------
 
-    async def summary(self, visible_keys: list[str]) -> list[dict[str, Any]]:
+    async def summary(
+        self,
+        visible_keys: list[str],
+        *,
+        cert_product_types: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         async with get_db_ctx() as db:
             out = []
             for key in visible_keys:
@@ -378,6 +443,10 @@ class RecycleBinService:
                     scope_filter = _library_scope_filter(spec.model)
                     if scope_filter is not None:
                         count_stmt = count_stmt.where(scope_filter)
+                if spec.key == "cert_product" and cert_product_types is not None:
+                    count_stmt = count_stmt.where(
+                        CertProduct.type.in_(cert_product_types)
+                    )
                 deleted_count = (await db.scalar(count_stmt)) or 0
                 out.append({"module": key, "label": spec.label, "deleted_count": deleted_count})
             return out
@@ -390,6 +459,7 @@ class RecycleBinService:
         page: int,
         page_size: int,
         teacher_admin_id: int | None = None,
+        cert_product_types: set[str] | None = None,
     ) -> dict[str, Any]:
         async with get_db_ctx() as db:
             if spec.key == USER_MODULE_KEY:
@@ -397,12 +467,23 @@ class RecycleBinService:
                     db, keyword=keyword, page=page, page_size=page_size
                 )
             base = select(spec.model).where(spec.model.deleted_at.isnot(None))
+            if spec.key == "cert_product" and cert_product_types is not None:
+                base = base.where(CertProduct.type.in_(cert_product_types))
             if spec.library_scoped:
                 scope_filter = _library_scope_filter(spec.model)
                 if scope_filter is not None:
                     base = base.where(scope_filter)
             if keyword and spec.title_attr:
-                base = base.where(getattr(spec.model, spec.title_attr).ilike(f"%{keyword}%"))
+                if spec.key == "cert_product":
+                    pattern = f"%{keyword}%"
+                    base = base.where(
+                        or_(
+                            CertProduct.chinese_name.ilike(pattern),
+                            CertProduct.code.ilike(pattern),
+                        )
+                    )
+                else:
+                    base = base.where(getattr(spec.model, spec.title_attr).ilike(f"%{keyword}%"))
             if spec.teacher_scoped and teacher_admin_id is not None:
                 # 课堂内容按归属隔离：老师只能看到自己课堂的条目。
                 # 课堂本身没有 classroom_id，直接按 teacher_admin_id 归属过滤。
@@ -465,11 +546,8 @@ class RecycleBinService:
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
     def _to_item(self, spec: TrashModuleSpec, row, now: datetime) -> dict[str, Any]:
-        title = (
-            str(getattr(row, spec.title_attr))
-            if spec.title_attr
-            else f"{spec.label} #{row.id}"
-        )
+        title = self._title(spec, row)
+        restore_until = _as_utc(row.restore_until)
         return {
             "module": spec.key,
             "id": int(row.id),
@@ -477,7 +555,7 @@ class RecycleBinService:
             "status": "deleted",
             "deleted_at": row.deleted_at,
             "restore_until": row.restore_until,
-            "expired": bool(row.restore_until is None or row.restore_until <= now),
+            "expired": bool(restore_until is None or restore_until <= now),
         }
 
     # -- 恢复 ---------------------------------------------------------------
@@ -485,6 +563,7 @@ class RecycleBinService:
     async def restore_items(
         self, spec: TrashModuleSpec, ids: list[int], *, actor_id: int | None = None,
         teacher_admin_id: int | None = None,
+        cert_product_types: set[str] | None = None,
     ) -> int:
         # quiz 四类对象必须走 V2 服务的 undo_delete（有状态映射：曾发布→停用、纯草稿→草稿），
         # 通用恢复只清时间戳，status 仍是 deleted 会导致"恢复无效"。
@@ -508,6 +587,8 @@ class RecycleBinService:
             stmt = select(spec.model).where(
                 spec.model.id.in_(ids), spec.model.deleted_at.isnot(None)
             )
+            if spec.key == "cert_product" and cert_product_types is not None:
+                stmt = stmt.where(CertProduct.type.in_(cert_product_types))
             # 课堂类模块按归属隔离：老师只能恢复自己课堂下的条目
             if spec.teacher_scoped and teacher_admin_id is not None:
                 if spec.model is Classroom:
@@ -524,7 +605,8 @@ class RecycleBinService:
             now = utcnow()
             restored = 0
             for row in rows:
-                if row.restore_until and row.restore_until <= now:
+                restore_until = _as_utc(row.restore_until)
+                if restore_until and restore_until <= now:
                     raise BusinessException(
                         f"「{self._title(spec, row)}」已超过 {RESTORE_WINDOW.days} 天，无法恢复"
                     )
@@ -553,7 +635,8 @@ class RecycleBinService:
                 )
             ).scalars().all()
             for row in rows:
-                if row.restore_until and row.restore_until <= now:
+                restore_until = _as_utc(row.restore_until)
+                if restore_until and restore_until <= now:
                     raise BusinessException(
                         f"「{self._title(TRASH_MODULES[key], row)}」已超过 {RESTORE_WINDOW.days} 天，无法恢复"
                     )
@@ -591,6 +674,8 @@ class RecycleBinService:
         return restored
 
     def _title(self, spec: TrashModuleSpec, row) -> str:
+        if spec.key == "cert_product":
+            return f"{row.chinese_name}（{row.code}）"
         return (
             str(getattr(row, spec.title_attr))
             if spec.title_attr

@@ -14,7 +14,7 @@ from app.middleware.auth import (
 )
 from app.policy.review_scope import require_payment_review_for_order
 from app.schemas.common import success
-from app.schemas.offline_payment import ConfirmInput, DecisionInput, ExceptionRefundInput, RefundInput, SettingsInput, SubmissionInput
+from app.schemas.offline_payment import ArrivalConfirmInput, DecisionInput, ExceptionRefundInput, RefundInput, SettingsInput, SubmissionInput
 from app.services.offline_payment import OfflinePaymentService
 
 router = APIRouter(prefix="/orders", tags=["银行转账"])
@@ -46,7 +46,11 @@ async def summary(admin=Depends(require_permission("order:manage"))):
     async with get_db_ctx() as db:
         counts = (await db.execute(select(Order.offline_status, func.count()).where(
             Order.payment_channel == "bank_transfer").group_by(Order.offline_status))).all()
-        catalog = (await db.execute(select(CertProduct.code, CertProduct.chinese_name))).all()
+        catalog = (await db.execute(
+            select(CertProduct.code, CertProduct.chinese_name).where(
+                CertProduct.deleted_at.is_(None)
+            )
+        )).all()
         historical = list(await db.scalars(select(Order.product_type).distinct()))
         products = {code: name or code for code, name in catalog}
         for code in historical:
@@ -119,7 +123,7 @@ async def admin_upload(order_id: int, file: UploadFile = File(...), admin=Depend
 
 
 @admin_router.post("/{order_id}/offline-payment/confirm")
-async def confirm(order_id: int, body: ConfirmInput, admin=Depends(order_payment_admin),
+async def confirm(order_id: int, body: ArrivalConfirmInput, admin=Depends(order_payment_admin),
                   reauth=Depends(require_reauthenticated_admin)):
     return success(data=await service.decide(order_id, admin.id, body, "confirm"))
 

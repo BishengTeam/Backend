@@ -52,6 +52,7 @@ async def isolated(monkeypatch, tmp_path):
     names = {
         "cert_product_catalog",
         "cert_product",
+        "price_config",
         "renshe_project_config",
         "user",
         "user_realname",
@@ -487,10 +488,12 @@ async def test_draft_capability_gate_cross_project_forgery_and_deletion(isolated
         expected_version=first.version,
     )
     await service.save(data, product_id=first.id, admin_id=1)
-    with pytest.raises(BusinessException):
-        await service.delete(first.id, admin_id=1)
+    # 删除现在只移入回收站，已有批次和报名历史保留，不再阻止删除。
+    await service.delete(first.id, admin_id=1)
     async with isolated.db() as db:
         original = await db.get(Plan, batch.id)
+        assert original is not None
+        assert original.product_type == first.code
         original.renshe_config_id = second.config_id
         await db.commit()
     with pytest.raises(ConflictException):
@@ -645,8 +648,13 @@ async def test_audit_is_read_only_and_separates_unconfirmed_history(
 
 
 @pytest.mark.asyncio
-async def test_disabled_project_delete_archives_and_preserves_historical_batch(isolated):
+async def test_disabled_project_delete_moves_to_recycle_bin_and_can_restore(
+    isolated, monkeypatch
+):
     from app.models.cert_product import CertProduct
+    from app.services.recycle_bin import RecycleBinService, TRASH_MODULES
+
+    monkeypatch.setattr("app.services.recycle_bin.get_db_ctx", isolated.db)
 
     service = RensheProjectService()
     project = await service.save(
@@ -674,5 +682,80 @@ async def test_disabled_project_delete_archives_and_preserves_historical_batch(i
     async with isolated.db() as db:
         product = await db.get(CertProduct, project.id)
         assert product is not None
-        assert product.renshe_status == "archived" and product.is_active is False
+        assert product.deleted_at is not None
+        assert product.restore_until is not None
+        assert product.renshe_status == "disabled" and product.is_active is False
         assert await db.get(Plan, batch.id) is not None
+
+    recycle = RecycleBinService()
+    spec = TRASH_MODULES["cert_product"]
+    items = await recycle.list_items(spec, keyword=project.code, page=1, page_size=20)
+    assert [item["id"] for item in items["items"]] == [project.id]
+    assert items["items"][0]["title"] == f"{project.chinese_name}（{project.code}）"
+    assert await recycle.restore_items(spec, [project.id], actor_id=1) == 1
+    restored = await service.list_projects()
+    restored_project = next(item for item in restored if item.id == project.id)
+    assert restored_project.status == "disabled"
+    async with isolated.db() as db:
+        product = await db.get(CertProduct, project.id)
+        assert product.deleted_at is None
+        assert product.restore_until is None
+        assert product.is_active is False
+        assert product.renshe_status == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_all_shared_cert_products_delete_to_recycle_bin_and_restore_disabled(
+    isolated, monkeypatch
+):
+    from app.models.cert_product import CertProduct
+    from app.schemas.admin_cert_product import CertProductCreate
+    from app.services.admin_cert_product import AdminCertProductService
+    from app.services.recycle_bin import RecycleBinService, TRASH_MODULES
+
+    monkeypatch.setattr("app.services.recycle_bin.get_db_ctx", isolated.db)
+    admin = AdminCertProductService()
+    fixtures = [
+        ("h3c", "GB0-TPLTEST", "H3C 模板测试产品"),
+        ("nisp", "NISP-TPLTEST", "NISP 模板测试产品"),
+        ("sangfor", "SCSA-T", "深信服测试产品"),
+    ]
+    created_ids: dict[str, int] = {}
+    for cert_type, code, label in fixtures:
+        product = await admin.create(
+            CertProductCreate(
+                type=cert_type,
+                code=code,
+                name=code.lower().replace("-", "_"),
+                chinese_name=label,
+                is_active=True,
+            )
+        )
+        created_ids[code] = product.id
+        await admin.delete(code)
+
+    for cert_type, code, _ in fixtures:
+        page = await admin.list_products(cert_type, None, 1, 200)
+        assert code not in {item.code for item in page.items}
+        async with isolated.db() as db:
+            product = await db.get(CertProduct, created_ids[code])
+            assert product.deleted_at is not None
+            assert product.restore_until is not None
+            assert product.is_active is False
+            assert product.deleted_at <= product.restore_until
+        with pytest.raises(NotFoundException):
+            await admin.deactivate(code)
+
+    recycle = RecycleBinService()
+    spec = TRASH_MODULES["cert_product"]
+    items = await recycle.list_items(spec, keyword="测试产品", page=1, page_size=100)
+    listed = {item["id"] for item in items["items"]}
+    assert set(created_ids.values()) <= listed
+    restored = await recycle.restore_items(
+        spec, list(created_ids.values()), actor_id=1
+    )
+    assert restored == len(created_ids)
+    for cert_type, code, _ in fixtures:
+        page = await admin.list_products(cert_type, code, 1, 200)
+        restored_item = next(item for item in page.items if item.code == code)
+        assert restored_item.is_active is False

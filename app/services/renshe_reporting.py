@@ -11,19 +11,29 @@ CONTRACT_VERSION = 2
 DEGREE_CONDITION = "取得本专业或相关专业的技工院校或中等及以上职业院校、专科及以上普通高等学校毕业证书（含在读应届毕业生）。"
 OCCUPATIONS = ["在校学生", "应届毕业生", "职工", "失业人员", "其他"]
 EDUCATIONS = {
-    "primary": "小学",
-    "junior_high": "初中",
-    "senior_high": "高中",
-    "secondary_vocational": "中专",
-    "technical_school": "技校",
-    "vocational_high": "职高",
-    "higher_vocational": "高职",
-    "associate": "大专",
-    "bachelor": "大学本科",
-    "master": "硕士",
     "doctorate": "博士",
+    "master": "硕士",
+    "bachelor": "大学",
+    "associate": "大专",
+    "secondary_vocational": "中专",
+    "vocational_high": "职高",
+    "technical_school": "技校",
+    "senior_high": "高中",
+    "junior_high": "初中",
+    "primary": "小学",
+}
+EDUCATION_LABELS = {
+    **EDUCATIONS,
+    "higher_vocational": "大专",
     "other": "其他",
 }
+ALL_EDUCATION_CODES = frozenset(EDUCATION_LABELS)
+
+
+def education_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    return EDUCATION_LABELS.get(value, value)
 POLITICS = [
     "中共党员",
     "中共预备党员",
@@ -92,11 +102,15 @@ def education_config(frozen: dict) -> dict:
             "vocational_high": "secondary_vocational",
             "higher_vocational": "associate",
         }
-        result["education_levels"] = [
-            key
-            for key in EDUCATIONS
-            if equivalent.get(key, key) in frozen["education_levels"]
-        ]
+        allowed = {
+            equivalent.get(key, key) for key in frozen["education_levels"]
+        }
+    else:
+        allowed = {
+            "associate" if key == "higher_vocational" else key
+            for key in frozen["education_levels"]
+        }
+    result["education_levels"] = [key for key in EDUCATIONS if key in allowed]
     return result
 
 
@@ -207,7 +221,7 @@ def public_options(contract: dict, frozen: dict) -> dict:
     return {
         "config_id": contract["config_id"],
         "education_levels": config["education_levels"],
-        "education_labels": EDUCATIONS,
+        "education_labels": EDUCATION_LABELS,
         "institution_types": config.get("institution_types", []),
         "rule_profile": frozen.get("rule_profile", {}),
         "occupations": OCCUPATIONS,
@@ -217,6 +231,8 @@ def public_options(contract: dict, frozen: dict) -> dict:
         "candidate_source": "社会人员",
         "social_security_types": ["城乡居民", "企业职工", "机关事业单位"],
         "appraisal_types": ["初次鉴定", "晋级", "免考"],
+        "acquired_occupation_levels": ["学徒工", "五级", "四级", "三级", "二级", "一级", "特级技师", "首席技师"],
+        "acquired_title_levels": ["初级职称", "中级职称", "高级职称"],
         "application_condition": (frozen.get("rule_profile", {}).get("source_conditions") or [DEGREE_CONDITION])[0],
         "employment_reporting": employment_rules(frozen),
         "commitment_template": policy["commitment_template"],
@@ -237,7 +253,7 @@ def validate_row(values: list, info: dict, policy: dict, *, config: dict | None 
         values[1] not in {"男", "女"}
         or values[3] != "居民身份证"
         or values[5] not in {"院校学生", "企业职工", "社会人员"}
-        or values[6] not in EDUCATIONS.values()
+        or values[6] not in EDUCATION_LABELS.values()
         or values[7] not in ETHNICITIES
         or values[8] not in POLITICS
         or values[12] not in OCCUPATIONS

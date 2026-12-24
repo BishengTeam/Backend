@@ -91,6 +91,11 @@ class RensheGraduatedEducation(BaseModel):
             raise ValueError("毕业日期应为1900年至今天，且已取得毕业证")
         return value
 
+    @field_validator("education", mode="before")
+    @classmethod
+    def normalize_legacy_education(cls, value):
+        return "associate" if value == "higher_vocational" else value
+
 
 class RensheReportingInfo(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -107,6 +112,25 @@ class RensheReportingInfo(BaseModel):
     candidate_source: Literal["院校学生", "企业职工", "社会人员"] | None = None
     social_security_type: Literal["城乡居民", "企业职工", "机关事业单位"] | None = None
     appraisal_type: Literal["初次鉴定", "晋级", "免考"] | None = None
+    acquired_occupation_name: str | None = Field(None, max_length=128)
+    acquired_occupation_level: Literal[
+        "学徒工", "五级", "四级", "三级", "二级", "一级", "特级技师", "首席技师"
+    ] | None = None
+    acquired_title_major: str | None = Field(None, max_length=128)
+    acquired_title_level: Literal["初级职称", "中级职称", "高级职称"] | None = None
+
+    @field_validator(
+        "acquired_occupation_name",
+        "acquired_occupation_level",
+        "acquired_title_major",
+        "acquired_title_level",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_acquired_fields(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @field_validator("work_start_date", "enrollment_date")
     @classmethod
@@ -155,6 +179,11 @@ class RensheEmploymentQualification(BaseModel):
     work_experiences: list[RensheWorkExperience] = Field(..., min_length=1, max_length=20)
     skill_certificate: RensheSkillCertificate | None = None
 
+    @field_validator("cultural_education", mode="before")
+    @classmethod
+    def normalize_legacy_cultural_education(cls, value):
+        return "associate" if value == "higher_vocational" else value
+
 
 class RensheTitleCertificate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -177,6 +206,11 @@ class RensheLevelThreeQualification(BaseModel):
     work_experiences: list[RensheWorkExperience] = Field(default_factory=list, max_length=20)
     skill_certificate: RensheSkillCertificate | None = None
     title_certificate: RensheTitleCertificate | None = None
+
+    @field_validator("cultural_education", mode="before")
+    @classmethod
+    def normalize_legacy_cultural_education(cls, value):
+        return "associate" if value == "higher_vocational" else value
 
 
 class RensheDraftUpsert(BaseModel):

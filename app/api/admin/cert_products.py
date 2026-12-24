@@ -216,7 +216,7 @@ async def update_product(
     description="""
 管理后台 **认证产品** 页面使用。
 
-**使用场景**: 下架指定认证产品（软删除）。
+**使用场景**: 下架指定认证产品（仅停用，不进入回收站；删除请用 POST /{code}/delete）。
 
 **路径参数**:
 - `code`: 产品编码
@@ -228,6 +228,24 @@ async def deactivate_product(
     code: str = Path(..., description="产品编码"),
     _admin=Depends(require_permission("content:write")),
 ):
-    """下架指定认证产品（软删除）"""
+    """下架指定认证产品（仅停用）"""
     await AdminCertProductService().deactivate(code)
     return success(message="认证产品已下架")
+
+
+@router.post(
+    "/{code}/delete",
+    response_model=APIResponse,
+    summary="删除认证产品（移入回收站）",
+    description=(
+        "将认证产品移入统一回收站，30 自然日内可恢复；"
+        "已有批次、订单、报名、考试安排和项目配置历史保留，不做物理删除。"
+    ),
+)
+async def delete_product(
+    code: str = Path(..., description="产品编码"),
+    _admin=Depends(require_permission("content:write")),
+):
+    """删除指定认证产品（进入回收站）"""
+    await AdminCertProductService().delete(code)
+    return success(message="认证产品已移入回收站，30 天内可恢复")

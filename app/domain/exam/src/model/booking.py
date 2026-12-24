@@ -61,3 +61,7 @@ class ExamBooking(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="booked", server_default="booked"
     )
+    # 改期次数：每位考生仅可改期一次，且必须在原考试日期之前。
+    change_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )

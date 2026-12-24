@@ -47,9 +47,24 @@ def _visible_module_keys(admin) -> list[str]:
         return [USER_MODULE_KEY, *TRASH_MODULES.keys()]
     keys = [USER_MODULE_KEY] if "user:write" in allowed else []
     for key, spec in TRASH_MODULES.items():
-        if spec.restore_permission in allowed:
+        if spec.restore_permission in allowed or (
+            key == "cert_product" and "renshe:info_review" in allowed
+        ):
             keys.append(key)
     return keys
+
+
+def _visible_cert_product_types(admin) -> set[str] | None:
+    """认证产品按厂商权限过滤：None 表示超级管理员可见全部类型。"""
+    allowed = resolve_admin_permissions(admin)
+    if "*" in allowed:
+        return None
+    types: set[str] = set()
+    if "content:write" in allowed:
+        types.update({"h3c", "nisp", "sangfor"})
+    if "renshe:info_review" in allowed:
+        types.add("renshe")
+    return types
 
 
 def _ensure_module_visible(admin, module: str) -> TrashModuleSpec:
@@ -70,7 +85,10 @@ async def recycle_bin_summary(
 ) -> APIResponse[list[RecycleBinSummaryItem]]:
     service = RecycleBinService()
     visible = _visible_module_keys(admin)
-    summaries = await service.summary(visible)
+    summaries = await service.summary(
+        visible,
+        cert_product_types=_visible_cert_product_types(admin),
+    )
     archived_counts = await service.archived_summary()
     for row in summaries:
         row["archived_count"] = archived_counts.get(row["module"], 0)
@@ -116,6 +134,9 @@ async def recycle_bin_items(
             page=page,
             page_size=page_size,
             teacher_admin_id=teacher_admin_id,
+            cert_product_types=(
+                _visible_cert_product_types(admin) if module == "cert_product" else None
+            ),
         )
     return success(data=PaginatedData[RecycleBinItem](**result))
 
@@ -142,7 +163,13 @@ async def recycle_bin_restore(
         admin.id if spec.teacher_scoped and admin.role != "super_admin" else None
     )
     restored = await service.restore_items(
-        spec, body.ids, actor_id=admin.id, teacher_admin_id=teacher_admin_id
+        spec,
+        body.ids,
+        actor_id=admin.id,
+        teacher_admin_id=teacher_admin_id,
+        cert_product_types=(
+            _visible_cert_product_types(admin) if body.module == "cert_product" else None
+        ),
     )
     return success(data=restored, message=f"已恢复 {restored} 条")
 

@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.offline_payment import ConfirmInput, SettingsInput, SubmissionInput
+from app.schemas.offline_payment import ArrivalConfirmInput, ConfirmInput, SettingsInput, SubmissionInput
 
 
 def test_settings_require_real_contact_even_if_optional_fields_omitted():
@@ -58,3 +59,72 @@ def test_finance_routes_require_separate_permissions_and_reauthentication():
         in [d.call for d in route.dependant.dependencies]
         for route in settings_routes
     )
+
+
+def test_arrival_confirmation_accepts_finance_fields_without_legacy_bank_fields():
+    body = ArrivalConfirmInput(
+        amount_cents=100,
+        expected_version=1,
+        request_key="finance-confirm",
+        note="确认到账",
+        finance_booked=False,
+    )
+    assert body.finance_booked is False
+    assert body.bookkeeping_time is None
+    assert body.bookkeeping_material_ids == []
+    assert body.bank_time is None and body.bank_reference is None
+
+    full = ArrivalConfirmInput(
+        amount_cents=100,
+        expected_version=1,
+        request_key="finance-confirm-full",
+        note="确认到账",
+        finance_booked=True,
+        bookkeeping_time=datetime.now(timezone.utc),
+        bookkeeping_material_ids=[1, 2, 3],
+    )
+    assert full.finance_booked is True
+    assert len(full.bookkeeping_material_ids) == 3
+    with pytest.raises(ValidationError):
+        ArrivalConfirmInput(
+            amount_cents=100,
+            expected_version=1,
+            request_key="too-many-proofs",
+            note="确认到账",
+            bookkeeping_material_ids=[1, 2, 3, 4],
+        )
+
+
+@pytest.mark.asyncio
+async def test_arrival_confirm_audit_summary_records_finance_fields():
+    from app.services.offline_payment import OfflinePaymentService
+
+    class FakeDb:
+        def __init__(self):
+            self.added = []
+
+        async def scalar(self, *_args, **_kwargs):
+            return None
+
+        def add(self, value):
+            self.added.append(value)
+
+    db = FakeDb()
+    when = datetime.now(timezone.utc)
+    data = ArrivalConfirmInput(
+        amount_cents=100,
+        expected_version=1,
+        request_key="finance-summary",
+        note="确认到账",
+        finance_booked=True,
+        bookkeeping_time=when,
+        bookkeeping_material_ids=[3, 4],
+    )
+    audit = await OfflinePaymentService.command(
+        db, SimpleNamespace(id=1, price=100), 9, "confirm", data
+    )
+    assert audit.summary["finance_booked"] is True
+    assert datetime.fromisoformat(
+        audit.summary["bookkeeping_time"].replace("Z", "+00:00")
+    ) == when
+    assert audit.summary["bookkeeping_material_ids"] == [3, 4]

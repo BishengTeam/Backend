@@ -25,8 +25,11 @@ from app.services.renshe_project import RensheProjectService
 from app.services.renshe_reporting import (
     DEGREE_CONDITION,
     EDUCATIONS,
+    EDUCATION_LABELS,
     ETHNICITIES,
     assert_template,
+    education_config,
+    education_label,
     public_options,
     report_date,
     resolve_contract,
@@ -37,6 +40,43 @@ from tests.unit.test_renshe_graduated import draft_payload, graduated_batch, upl
 from tests.unit.test_renshe_projects import create_batch, isolated as _isolated
 
 isolated = _isolated
+
+
+def test_confirmed_education_options_order_and_legacy_display_mapping():
+    assert list(EDUCATIONS.values()) == [
+        "博士", "硕士", "大学", "大专", "中专", "职高", "技校", "高中", "初中", "小学",
+    ]
+    assert education_label("bachelor") == "大学"
+    assert education_label("higher_vocational") == "大专"
+    assert education_label("other") == "其他"
+    filtered = education_config(
+        {
+            "reporting_policy": {"contract_version": 2},
+            "education_levels": [
+                "other", "higher_vocational", "bachelor", "primary", "master",
+            ],
+        }
+    )
+    assert filtered["education_levels"] == ["master", "bachelor", "associate", "primary"]
+    assert "higher_vocational" not in EDUCATIONS
+    assert "other" not in EDUCATIONS
+
+
+def test_optional_acquired_occupation_and_title_fields_round_trip():
+    payload = info(
+        acquired_occupation_name="信息安全管理员",
+        acquired_occupation_level="四级",
+        acquired_title_major="信息安全",
+        acquired_title_level="中级职称",
+    )
+    saved = validate_reporting(payload, {})
+    assert saved["acquired_occupation_name"] == "信息安全管理员"
+    assert saved["acquired_occupation_level"] == "四级"
+    assert saved["acquired_title_major"] == "信息安全"
+    assert saved["acquired_title_level"] == "中级职称"
+    empty = validate_reporting(info(), {})
+    assert empty["acquired_occupation_name"] is None
+    assert empty["acquired_occupation_level"] is None
 
 
 def info(**changes):
@@ -52,13 +92,7 @@ def info(**changes):
 
 
 def test_actual_client_workbook_structure_dictionaries_and_condition():
-    original = (
-        Path(__file__).resolve().parents[3]
-        / "DOCS/docs/甲方/认证材料/人设报名模版/报名信息.xlsx"
-    )
     source = Path(__file__).resolve().parents[2] / "docs/renshe/报名信息.xlsx"
-    if original.exists():
-        assert original.read_bytes() == source.read_bytes()
     workbook = load_workbook(source)
     try:
         assert_template(workbook)

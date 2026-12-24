@@ -588,7 +588,8 @@ class CertExchangeService:
 
     @staticmethod
     async def _require_product(db, cert_product_id: int) -> None:
-        if await db.get(CertProduct, cert_product_id) is None:
+        product = await db.get(CertProduct, cert_product_id)
+        if product is None or getattr(product, "deleted_at", None) is not None:
             raise NotFoundException("认证产品")
 
     @staticmethod

@@ -34,7 +34,17 @@ from app.services.renshe_graduated import (
     RULE, INSTITUTION_TYPES, MATERIALS as GRADUATED_MATERIALS, REVIEW_CHECKS,
     LEGACY_MATERIALS, is_graduated, is_self_reported, policy_errors, activation_errors, review_checks,
 )
-from app.services.renshe_reporting import EDUCATIONS, OCCUPATIONS, ETHNICITIES, POLITICS, DEGREE_CONDITION, HEADERS, default_policy
+from app.services.renshe_reporting import (
+    ALL_EDUCATION_CODES,
+    DEGREE_CONDITION,
+    EDUCATIONS,
+    EDUCATION_LABELS,
+    ETHNICITIES,
+    HEADERS,
+    OCCUPATIONS,
+    POLITICS,
+    default_policy,
+)
 from app.services.renshe_catalog import CURRENT_SELECTION, combinations, find_selection
 
 MATERIAL_NAMES = {
@@ -69,7 +79,7 @@ def admission_requirements(config: dict | None = None) -> dict:
         },
         "form_sections": (["本人实名信息（年满16周岁）", "联系信息", "其他报名字段待适配"] if config.get("rule_profile", {}).get("grade") == 5 else []) if config.get("qualification_rule") == "unadapted" else ["本人实名信息", "三级具体申报路径、对应的证书、职称或毕业学历及工作经历" if config.get("qualification_rule") == "level_three_v1" else "毕业学历信息" if graduated else "文化程度、实际工作经历（无前置证书）" if config.get("qualification_rule") == "level_five_employment_v1" else "文化程度、工作经历及技能证书" if is_self_reported(config) else "学生资料", "联系信息", "报送模板要求的其他实际信息"],
         "education_options": [
-            {"value": value, "label": EDUCATIONS.get(value, value)}
+            {"value": value, "label": EDUCATION_LABELS.get(value, value)}
             for value in config.get("education_levels", [])
         ],
         "institution_types": [
@@ -284,7 +294,7 @@ def _configured_configuration_errors(config: dict) -> list[str]:
             if not config.get("institution_types"):
                 errors.append("请选择本期支持的院校类型")
         levels = config.get("education_levels", [])
-        if not levels or not set(levels) <= set(EDUCATIONS):
+        if not levels or not set(levels) <= set(ALL_EDUCATION_CODES):
             errors.append("请选择已支持的学历范围")
         if set(config.get("form_fields", [])) != set(FORM_FIELDS):
             errors.append("报名字段需要适配；当前必须包含联系电话、通讯地址和邮箱")
@@ -355,7 +365,7 @@ def configuration_errors(config: dict) -> list[str]:
         from app.services.renshe_graduated import commitment_policy
         errors.extend(policy_errors(commitment_policy(config)))
     levels = config.get("education_levels", [])
-    if not levels or not set(levels) <= (set(EDUCATIONS) if graduated else EDUCATION_LEVELS):
+    if not levels or not set(levels) <= (set(ALL_EDUCATION_CODES) if graduated else EDUCATION_LEVELS):
         errors.append("请选择已支持的学历范围")
     if set(config.get("form_fields", [])) != set(FORM_FIELDS):
         errors.append("报名字段需要适配；当前必须包含联系电话、通讯地址和邮箱")
@@ -537,7 +547,7 @@ class RensheProjectService:
             },
             "institution_types": INSTITUTION_TYPES,
             "review_checks": REVIEW_CHECKS,
-            "reporting_contract": {"education_labels": EDUCATIONS, "occupations": OCCUPATIONS, "ethnicities": ETHNICITIES, "political_statuses": POLITICS, "application_condition": DEGREE_CONDITION},
+            "reporting_contract": {"education_labels": EDUCATION_LABELS, "occupations": OCCUPATIONS, "ethnicities": ETHNICITIES, "political_statuses": POLITICS, "application_condition": DEGREE_CONDITION},
             "admission_requirements": admission_requirements(),
             "export_instructions": export_instructions(),
         }
@@ -689,7 +699,10 @@ class RensheProjectService:
         async with get_db_ctx() as db:
             stmt = (
                 select(CertProduct)
-                .where(CertProduct.type == "renshe")
+                .where(
+                    CertProduct.type == "renshe",
+                    CertProduct.deleted_at.is_(None),
+                )
                 .order_by(CertProduct.sort_order, CertProduct.id)
             )
             if public:
@@ -706,7 +719,10 @@ class RensheProjectService:
         from app.services.renshe_graduated import verified_template
         async with get_db_ctx() as db:
             product = await db.scalar(select(CertProduct).where(
-                CertProduct.id == product_id, CertProduct.type == "renshe").with_for_update())
+                CertProduct.id == product_id,
+                CertProduct.type == "renshe",
+                CertProduct.deleted_at.is_(None),
+            ).with_for_update())
             if product is None:
                 raise NotFoundException("人社报考项目")
             latest_rows = await self.latest_options(db, product.id)
@@ -757,7 +773,11 @@ class RensheProjectService:
             if product_id is not None:
                 product = await db.scalar(
                     select(CertProduct)
-                    .where(CertProduct.id == product_id, CertProduct.type == "renshe")
+                    .where(
+                        CertProduct.id == product_id,
+                        CertProduct.type == "renshe",
+                        CertProduct.deleted_at.is_(None),
+                    )
                     .with_for_update()
                 )
                 if product is None:
@@ -958,45 +978,32 @@ class RensheProjectService:
             return await self._response(db, product)
 
     async def delete(self, product_id: int, *, admin_id: int) -> None:
+        from app.services.recycle_bin import soft_delete_row
+
         async with get_db_ctx() as db:
             product = await db.scalar(
                 select(CertProduct)
-                .where(CertProduct.id == product_id, CertProduct.type == "renshe")
+                .where(
+                    CertProduct.id == product_id,
+                    CertProduct.type == "renshe",
+                    CertProduct.deleted_at.is_(None),
+                )
                 .with_for_update()
             )
             if product is None:
                 raise NotFoundException("人社报考项目")
-            has_references = await self._has_project_references(db, product) or bool(
-                await db.scalar(
-                    select(Order.id).where(Order.product_type == product.code).limit(1)
-                )
-            )
-            if product.renshe_status == "disabled":
-                # 已停用项目允许删除/归档：保留项目行及冻结配置，历史批次、报名和订单继续可查。
-                product.renshe_status = "archived"
-                product.is_active = False
-                db.add(
-                    RensheAuditLog(
-                        actor_type="admin",
-                        actor_id=admin_id,
-                        action="project.archive",
-                        object_type="cert_product",
-                        object_id=product.id,
-                        result="succeeded",
-                        summary={"name": product.chinese_name, "had_references": has_references},
+            has_references = await self._has_project_references(db, product)
+            if not has_references:
+                has_references = bool(
+                    await db.scalar(
+                        select(Order.id).where(Order.product_type == product.code).limit(1)
                     )
                 )
-                await db.commit()
-                return
-            if product.renshe_status != "draft" or has_references:
-                raise BusinessException("仅草稿或已停用项目可删除；存在批次或订单的草稿不可删除")
-            from sqlalchemy import delete
-
-            await db.execute(
-                delete(RensheProjectConfig).where(
-                    RensheProjectConfig.product_id == product.id
-                )
-            )
+            previous_status = product.renshe_status
+            product.is_active = False
+            if product.renshe_status in {"available", "archived"}:
+                product.renshe_status = "disabled"
+            soft_delete_row(product)
             db.add(
                 RensheAuditLog(
                     actor_type="admin",
@@ -1005,10 +1012,14 @@ class RensheProjectService:
                     object_type="cert_product",
                     object_id=product.id,
                     result="succeeded",
-                    summary={"name": product.chinese_name},
+                    summary={
+                        "name": product.chinese_name,
+                        "had_references": has_references,
+                        "previous_status": previous_status,
+                        "recycle_bin": True,
+                    },
                 )
             )
-            await db.delete(product)
             await db.commit()
 
     @classmethod
@@ -1024,8 +1035,11 @@ class RensheProjectService:
     ) -> None:
         code = product_code or plan.product_type
         product = await db.scalar(
-            select(CertProduct)
-            .where(CertProduct.code == code, CertProduct.type == "renshe")
+            select(CertProduct).where(
+                CertProduct.code == code,
+                CertProduct.type == "renshe",
+                CertProduct.deleted_at.is_(None),
+            )
             .with_for_update()
         )
         if product is None:

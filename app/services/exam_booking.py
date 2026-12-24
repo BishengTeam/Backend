@@ -181,6 +181,7 @@ class ExamBookingService:
         slot_id: int,
         exam_date: date,
         vendor: str = "h3c",
+        allow_unapproved: bool = False,
     ) -> ExamBooking:
         """预约机位（FOR UPDATE 防超卖）。"""
         vendor = normalize_vendor(vendor)
@@ -194,6 +195,9 @@ class ExamBookingService:
             raise BusinessException("该考场计划未开放")
         if schedule.vendor != vendor:
             raise BusinessException("该考场计划不属于当前认证厂商")
+        today = (await db_now_utc(db)).date()
+        if exam_date < today:
+            raise BusinessException("考试日期不能早于今天")
 
         # 校验日期
         if exam_date.weekday() not in schedule.allowed_weekdays:
@@ -204,24 +208,41 @@ class ExamBookingService:
         if exam_date < schedule.open_date_start or exam_date > schedule.open_date_end:
             raise BusinessException("该日期超出开放范围")
 
-        # 检查重复预约（按厂商 + 报名维度）
-        existing = await db.scalar(
-            select(ExamBooking).where(
+        # 检查该报名的全部预约：同一报名只允许一个有效预约，改期次数跨考场累计。
+        history = list((await db.scalars(
+            select(ExamBooking)
+            .where(
                 ExamBooking.vendor == vendor,
                 ExamBooking.registration_id == registration_id,
-                ExamBooking.schedule_id == schedule_id,
-            ).with_for_update()
-        )
-        if existing is not None and existing.status == "booked":
-            raise ConflictException("您已预约该考场计划，请先取消再重新预约")
-        if existing is not None and existing.status != "cancelled":
+            )
+            .with_for_update()
+        )).all())
+        active = next((item for item in history if item.status == "booked"), None)
+        if active is not None:
+            if active.schedule_id == schedule_id:
+                raise ConflictException("您已预约该考场计划，请先取消再重新预约")
+            raise ConflictException("您已有有效预约，请先取消当前预约再改期")
+        if any(item.status in {"completed", "no_show"} for item in history):
             raise ConflictException("该预约已完成或已缺考，不能重新预约")
+        existing = next(
+            (item for item in history if item.schedule_id == schedule_id),
+            None,
+        )
+        prior_changes = sum(max(item.change_count or 0, 0) for item in history)
+        is_change = bool(history)
+        if is_change:
+            if prior_changes >= 1:
+                raise BusinessException("每位考生仅可改期一次，已无法再次更改考试时间")
+            if today >= max(item.exam_date for item in history):
+                raise BusinessException("考试开始后不可改期")
+            if exam_date <= today:
+                raise BusinessException("考试时间必须晚于今天")
 
         # 获取考生的科目（厂商无关解析）
         info = await resolve_registration(db, vendor, registration_id)
         if info is None:
             raise NotFoundException("报名记录")
-        if not info.approved:
+        if not allow_unapproved and not info.approved:
             raise BusinessException("报名尚未通过审核，暂不可预约")
         product = info.product
         if product is None:
@@ -269,6 +290,7 @@ class ExamBookingService:
                 subject_id=subject.id,
                 slot_id=slot_id,
                 exam_date=exam_date,
+                change_count=1 if is_change else 0,
             )
             db.add(booking)
         else:
@@ -278,6 +300,7 @@ class ExamBookingService:
             booking.slot_id = slot_id
             booking.exam_date = exam_date
             booking.status = "booked"
+            booking.change_count = prior_changes + 1 if is_change else 0
         try:
             await db.flush()
         except IntegrityError as exc:

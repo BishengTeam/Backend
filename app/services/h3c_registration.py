@@ -262,6 +262,88 @@ class H3cRegistrationService:
 
             return result
 
+    async def registration_exam_options(
+        self,
+        batch_id: int,
+        batch_product_id: int | None = None,
+    ) -> dict:
+        """报名阶段可选的考场计划、日期与时段（无需先通过审核）。"""
+        from app.domain.exam.src.index import ExamSchedule, ExamScheduleSubject
+        from app.domain.h3c.src.index import H3cBatchProduct
+        from app.services.clock import db_now_utc
+        from app.services.exam_booking import ExamBookingService
+
+        async with get_db_ctx() as db:
+            batch = await db.get(H3cExamBatch, batch_id)
+            if batch is None:
+                raise NotFoundException("H3C 考试批次")
+            product_id: int | None = None
+            if batch_product_id:
+                batch_product = await db.get(H3cBatchProduct, batch_product_id)
+                if batch_product is None or batch_product.batch_id != batch_id:
+                    raise BusinessException("所选科目不在此批次中")
+                product_id = batch_product.product_id
+            else:
+                plan = await db.get(Plan, batch.plan_id)
+                if plan is not None and plan.product_type:
+                    product = await db.scalar(
+                        select(CertProduct).where(CertProduct.code == plan.product_type)
+                    )
+                    product_id = product.id if product is not None else None
+            if product_id is None:
+                return {"schedules": []}
+            today = (await db_now_utc(db)).date()
+            rows = (
+                await db.execute(
+                    select(ExamSchedule, ExamScheduleSubject)
+                    .join(
+                        ExamScheduleSubject,
+                        ExamScheduleSubject.schedule_id == ExamSchedule.id,
+                    )
+                    .where(
+                        ExamSchedule.vendor == "h3c",
+                        ExamSchedule.status == "published",
+                        ExamScheduleSubject.product_id == product_id,
+                    )
+                    .order_by(ExamSchedule.open_date_start, ExamSchedule.id)
+                )
+            ).all()
+            schedules: list[dict] = []
+            for schedule, subject in rows:
+                bookable_dates = await ExamBookingService.get_bookable_dates(
+                    db, schedule.id
+                )
+                dates: list[dict] = []
+                for exam_date in bookable_dates:
+                    if exam_date < today:
+                        continue
+                    slots = await ExamBookingService.get_slots_with_remaining(
+                        db,
+                        schedule.id,
+                        subject.id,
+                        exam_date,
+                        vendor="h3c",
+                    )
+                    available_slots = [
+                        slot for slot in slots if slot.get("remaining") != 0
+                    ]
+                    if available_slots:
+                        dates.append(
+                            {"date": exam_date.isoformat(), "slots": available_slots}
+                        )
+                if dates:
+                    schedules.append(
+                        {
+                            "id": schedule.id,
+                            "name": schedule.name,
+                            "exam_location": schedule.exam_location,
+                            "open_date_start": schedule.open_date_start.isoformat(),
+                            "open_date_end": schedule.open_date_end.isoformat(),
+                            "dates": dates,
+                        }
+                    )
+            return {"schedules": schedules}
+
     async def upload_material(
         self,
         *,
@@ -505,6 +587,22 @@ class H3cRegistrationService:
                     registration.candidate_snapshot = {**registration.candidate_snapshot, "enrollment_notice": notice_snapshot}
                 db.add(registration)
                 await db.flush()
+                if (
+                    data.exam_schedule_id is not None
+                    and data.exam_slot_id is not None
+                    and data.exam_date is not None
+                ):
+                    from app.services.exam_booking import ExamBookingService
+
+                    await ExamBookingService.book(
+                        db,
+                        vendor="h3c",
+                        registration_id=registration.id,
+                        schedule_id=data.exam_schedule_id,
+                        slot_id=data.exam_slot_id,
+                        exam_date=data.exam_date,
+                        allow_unapproved=True,
+                    )
                 registration.registration_no = (
                     f"H3C-{data.registration_type.upper()}-{registration.id:08d}"
                 )
@@ -1420,6 +1518,9 @@ class H3cRegistrationService:
         )
         if registration is None or registration.status != "pending_payment":
             return False
+        from app.services.exam_booking import ExamBookingService
+
+        await ExamBookingService.cancel_active_for(db, "h3c", registration.id)
         registration.status = "cancelled"
         registration.closed_at = order.closed_at or _now()
         registration.close_reason = order.close_reason or "order_closed"

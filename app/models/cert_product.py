@@ -2,10 +2,10 @@ from sqlalchemy import Boolean, Integer, String
 from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.adapter.database import Base, TimestampMixin
+from app.adapter.database import Base, RecycleBinMixin, TimestampMixin
 
 
-class CertProduct(Base, TimestampMixin):
+class CertProduct(Base, TimestampMixin, RecycleBinMixin):
     __tablename__ = "cert_product"
 
     type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
@@ -25,4 +25,3 @@ class CertProduct(Base, TimestampMixin):
     coupon_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     student_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     full_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
-

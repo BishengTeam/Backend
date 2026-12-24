@@ -403,6 +403,9 @@ class H3cRefundService:
             registration.status = "refunded_closed"
             registration.closed_at = now
             registration.close_reason = "refund_succeeded"
+            from app.services.exam_booking import ExamBookingService
+
+            await ExamBookingService.cancel_active_for(db, "h3c", registration.id)
             await db.commit()
             await db.refresh(refund)
             return self._response(refund)
@@ -539,6 +542,9 @@ class H3cRefundService:
                 registration.status = "refunded_closed"
                 registration.closed_at = now
                 registration.close_reason = "refund_succeeded"
+                from app.services.exam_booking import ExamBookingService
+
+                await ExamBookingService.cancel_active_for(db, "h3c", registration.id)
             elif provider_refund.status == "PROCESSING":
                 refund.status = "processing"
                 refund.wechat_refund_id = provider_refund.refund_id

@@ -202,7 +202,7 @@ class AdminCertProductService:
     ) -> PaginatedData[CertProductResponse]:
         """按 type 筛选，支持 keyword 搜索 code/name/chinese_name"""
         async with get_db_ctx() as db:
-            base = select(CertProduct)
+            base = select(CertProduct).where(CertProduct.deleted_at.is_(None))
             if type:
                 base = base.where(CertProduct.type == type)
             if keyword:
@@ -321,13 +321,25 @@ class AdminCertProductService:
             ).model_copy(update={"prices": prices.get(product.code, [])})
 
     async def deactivate(self, code: str) -> None:
-        """软删除（设 is_active=False）"""
+        """下架（设 is_active=False，不进入回收站）"""
         async with get_db_ctx() as db:
             product = await self._get_or_404(db, code)
             product.is_active = False
             if product.type == "renshe":
                 product.renshe_status = "disabled"
             await db.commit()
+
+    async def delete(self, code: str) -> None:
+        """将认证产品移入统一回收站，保留批次、订单与配置历史。"""
+        from app.services.recycle_bin import soft_delete_row
+
+        async with get_db_ctx() as db:
+            async with db.begin():
+                product = await self._get_or_404(db, code)
+                product.is_active = False
+                if product.type == "renshe" and product.renshe_status in {"available", "archived"}:
+                    product.renshe_status = "disabled"
+                soft_delete_row(product)
 
     async def get_stats(self) -> list[CertProductStats]:
         """聚合统计，按 type 分组"""
@@ -341,6 +353,7 @@ class AdminCertProductService:
                     func.count().label("product_count"),
                     func.sum(func.cast(CertProduct.is_active, SAInteger)).label("active_product_count"),
                 )
+                .where(CertProduct.deleted_at.is_(None))
                 .group_by(CertProduct.type)
                 .subquery()
             )
@@ -420,7 +433,10 @@ class AdminCertProductService:
     async def _get_or_404(db, code: str) -> CertProduct:
         product = (
             await db.execute(
-                select(CertProduct).where(CertProduct.code == code)
+                select(CertProduct).where(
+                    CertProduct.code == code,
+                    CertProduct.deleted_at.is_(None),
+                )
             )
         ).scalar_one_or_none()
         if product is None:

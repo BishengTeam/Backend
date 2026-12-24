@@ -132,6 +132,9 @@ class OfflinePaymentService:
                 "expected_amount_cents": order.price,
                 "amount_cents": getattr(data, "amount_cents", None),
                 "bank_reference": payload.get("bank_reference"), "bank_time": payload.get("bank_time"),
+                "finance_booked": payload.get("finance_booked"),
+                "bookkeeping_time": payload.get("bookkeeping_time"),
+                "bookkeeping_material_ids": payload.get("bookkeeping_material_ids") or [],
                 "deadline": payload.get("deadline")})
         db.add(audit)
         return audit
@@ -330,10 +333,16 @@ class OfflinePaymentService:
                         if plan is None or plan.status in {"cancelled", "archived", "finalized"}:
                             raise ConflictException("批次已终止，请先处理资金异常或线下退款")
                     if action == "confirm" and data.amount_cents == order.price:
+                        bookkeeping_ids = list(getattr(data, "bookkeeping_material_ids", []) or [])
+                        if bookkeeping_ids:
+                            await self.check_materials(db, order, bookkeeping_ids, admin_id=admin_id)
+                        receipt_reference = getattr(data, "bank_reference", None) or f"AUTO-{order.out_trade_no}-{payment.current_version}"
+                        receipt_time = getattr(data, "bank_time", None) or getattr(data, "bookkeeping_time", None) or now
                         db.add(OfflineBankEntry(order_id=order.id, kind="receipt",
                             account_fingerprint=payment.account_fingerprint,
-                            bank_reference=bank_reference(data.bank_reference), amount_cents=data.amount_cents,
-                            bank_time=data.bank_time, admin_id=admin_id, submission_version=payment.current_version))
+                            bank_reference=bank_reference(receipt_reference), amount_cents=data.amount_cents,
+                            bank_time=receipt_time, admin_id=admin_id, submission_version=payment.current_version,
+                            material_ids=bookkeeping_ids))
                         await db.flush()  # Claim the unique bank entry before any fulfillment.
                         apply_order_status_transition(order, "paid")
                         order.paid_at = now()

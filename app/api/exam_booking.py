@@ -235,6 +235,7 @@ async def my_bookings(
         "slot_time": slot.start_time.isoformat(),
         "exam_date": b.exam_date.isoformat(),
         "status": b.status,
+        "change_count": b.change_count,
     } for b, slot, sname, slocation, pchinese, pname in rows])
 
 

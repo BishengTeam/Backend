@@ -187,7 +187,7 @@ def assert_project_selection_payload(body: RensheProjectWrite, *, creating: bool
 @router.delete("/projects/{project_id}")
 async def delete_project(project_id: int, admin=Depends(require_permission("cert:renshe"))):
     await RensheProjectService().delete(project_id, admin_id=admin.id)
-    return success(message="项目已删除或归档")
+    return success(message="报考项目已移入回收站，30 天内可恢复")
 
 
 @router.get("/batches")

@@ -69,6 +69,17 @@ class ConfirmInput(DecisionInput):
     _not_future = field_validator("bank_time")(SubmissionInput.not_future.__func__)
 
 
+class ArrivalConfirmInput(DecisionInput):
+    """确认到账：记录财务做账信息；旧银行时间/流水字段仅保留向后兼容。"""
+
+    amount_cents: Money
+    finance_booked: bool | None = None
+    bookkeeping_time: AwareDatetime | None = None
+    bookkeeping_material_ids: list[int] = Field(default_factory=list, max_length=3)
+    bank_time: AwareDatetime | None = None
+    bank_reference: RequiredText | None = None
+
+
 class RefundInput(ConfirmInput):
     material_ids: list[int] = Field(min_length=1, max_length=3)
     refund_kind: Annotated[str, StringConstraints(pattern=r"^(h3c|nisp|renshe|order)$")]
