@@ -11,8 +11,6 @@ data/storage/uploads/*
 *.egg-info/
 dist/
 build/
-.codewhale
-.deepseek
 .pytest_cache/
 .pytest-tmp/
 .pytest_tmp/

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """诊断管理后台 500 错误"""
 import sys
-sys.path.insert(0, '/home/bisheng/work/weMiniApp/Backend')
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import asyncio
 import os

@@ -2,7 +2,7 @@
 """在线接口冒烟测试 — 批量遍历所有注册路由并报告结果。
 
 用法:
-    cd /home/bisheng/work/weMiniApp/Backend && \
+    cd Backend && \
     python tests/online/test_all_apis.py
 """
 
@@ -11,6 +11,9 @@ import sys
 import json
 import time
 import os
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 BASE_URL = "http://127.0.0.1:8000"
 TIMEOUT = 10
@@ -70,7 +73,7 @@ def get_user_token() -> str | None:
     try:
         out = subprocess.check_output(
             [sys.executable, "scripts/dev_login.py", "test_openid_user_001"],
-            stderr=subprocess.STDOUT, timeout=10, cwd="/home/bisheng/work/weMiniApp/Backend"
+            stderr=subprocess.STDOUT, timeout=10, cwd=str(REPO_ROOT)
         ).decode("utf-8")
         for line in out.split("\n"):
             if line.startswith("Token:") or "eyJ" in line:

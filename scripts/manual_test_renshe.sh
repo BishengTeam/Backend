@@ -6,7 +6,7 @@ set -Eeuo pipefail
 
 API_BASE="${API_BASE:-http://127.0.0.1:8000}"
 API_BASE="${API_BASE%/}"
-COMPOSE_FILE="${COMPOSE_FILE:-/home/bisheng/work/weMiniApp/docker-compose.yml}"
+COMPOSE_FILE="${COMPOSE_FILE:-}"
 FIXTURE_DIR="${FIXTURE_DIR:-}"
 START_COMPOSE="${START_COMPOSE:-0}"
 
@@ -27,6 +27,10 @@ if [[ "$START_COMPOSE" == "1" ]]; then
         echo "START_COMPOSE=1 requires docker" >&2
         exit 127
     }
+    if [[ -z "$COMPOSE_FILE" ]]; then
+        echo "START_COMPOSE=1 requires COMPOSE_FILE" >&2
+        exit 2
+    fi
     docker compose -f "$COMPOSE_FILE" config >/dev/null
     docker compose -f "$COMPOSE_FILE" up -d --build backend admin
 fi

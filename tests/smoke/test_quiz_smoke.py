@@ -3,9 +3,8 @@
 
 用法:
   先获取 token:
-    cd /home/bisheng/work/weMiniApp/Backend
-    USER_TOKEN=$(PYTHONPATH=. .venv/bin/python3 .temp/gen_token2.py 2>/dev/null | grep '^eyJ')
-    echo $USER_TOKEN
+    cd Backend
+    PYTHONPATH=. .venv/bin/python3 scripts/dev_login.py   # 按输出获取 access token
 
   再跑测试:
     USER_TOKEN=<user_token> .venv/bin/python3 tests/smoke/test_quiz_smoke.py
