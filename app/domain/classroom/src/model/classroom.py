@@ -1,6 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -8,6 +10,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -108,6 +111,10 @@ class ClassroomQuiz(Base, TimestampMixin):
         CheckConstraint(
             "status IN ('ongoing', 'ended')", name="ck_classroom_quiz_status"
         ),
+        CheckConstraint(
+            "question_source IN ('classroom', 'platform')",
+            name="ck_classroom_quiz_question_source",
+        ),
     )
 
     classroom_id: Mapped[int] = mapped_column(
@@ -115,12 +122,58 @@ class ClassroomQuiz(Base, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(128), nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="classroom", server_default="classroom"
+    )
     question_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="ongoing", server_default="ongoing"
     )
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ClassroomQuizQuestion(Base, TimestampMixin):
+    """平台题库题目在本场课堂测验中的不可变快照。
+
+    仅 question_source='platform' 的测验使用；随堂题库测验继续读取
+    classroom_question，因此历史测验无需回填快照。
+    """
+
+    __tablename__ = "classroom_quiz_question"
+    __table_args__ = (
+        UniqueConstraint("quiz_id", "position", name="uq_classroom_quiz_question_position"),
+        UniqueConstraint(
+            "quiz_id", "source_question_id", name="uq_classroom_quiz_question_source"
+        ),
+        CheckConstraint("position >= 1", name="ck_classroom_quiz_question_position"),
+        CheckConstraint(
+            "question_type IN ('single_choice', 'multiple_choice', 'uncertain_choice', "
+            "'judge', 'fill_blank', 'essay', 'matching', 'ordering')",
+            name="ck_classroom_quiz_question_type",
+        ),
+        CheckConstraint(
+            "score >= 0 AND score <= 100", name="ck_classroom_quiz_question_score"
+        ),
+    )
+
+    quiz_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("classroom_quiz.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    library_id: Mapped[int | None] = mapped_column(BigInteger)
+    module_id: Mapped[int | None] = mapped_column(BigInteger)
+    knowledge_point_id: Mapped[int | None] = mapped_column(BigInteger)
+    source_question_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source_revision_id: Mapped[int | None] = mapped_column(BigInteger)
+    question_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    options: Mapped[dict | None] = mapped_column(JSON)
+    option_image_urls: Mapped[dict | None] = mapped_column(JSON)
+    correct_answer: Mapped[object | None] = mapped_column(JSON)
+    explanation: Mapped[str | None] = mapped_column(Text)
+    image_urls: Mapped[list | None] = mapped_column(JSON)
+    score: Mapped[Decimal] = mapped_column(Numeric(6, 1), nullable=False)
 
 
 class ClassroomQuizSubmission(Base, TimestampMixin):
@@ -142,10 +195,10 @@ class ClassroomQuizSubmission(Base, TimestampMixin):
         Integer, ForeignKey("user.id"), nullable=False, index=True
     )
     answers: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    auto_score: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    manual_score: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    auto_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=0, server_default="0")
+    manual_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=0, server_default="0")
     manual_scores: Mapped[dict | None] = mapped_column(JSON)  # {question_id: 分数} 简答/改判
-    total_score: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    total_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=0, server_default="0")
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="pending_review", server_default="pending_review"
     )

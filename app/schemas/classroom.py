@@ -1,9 +1,20 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 QuestionType = Literal["single", "multiple", "judge", "blank", "short"]
+PlatformQuestionType = Literal[
+    "single_choice",
+    "multiple_choice",
+    "uncertain_choice",
+    "judge",
+    "fill_blank",
+    "essay",
+    "matching",
+    "ordering",
+]
 
 
 # ── 管理端（老师） ──────────────────────────────────────────
@@ -82,7 +93,45 @@ class ClassroomQuestionItem(ClassroomQuestionInput):
 class ClassroomQuizCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=128)
     duration_minutes: int = Field(..., ge=1, le=180)
+    question_source: Literal["classroom", "platform"] = "classroom"
     question_ids: list[int] = Field(..., min_length=1, max_length=200)
+
+
+class ClassroomPlatformLibraryItem(BaseModel):
+    id: int
+    name: str
+    question_count: int = 0
+
+
+class ClassroomPlatformModuleItem(BaseModel):
+    id: int
+    name: str
+
+
+class ClassroomPlatformPointItem(BaseModel):
+    id: int
+    module_id: int
+    name: str
+
+
+class ClassroomPlatformContentTree(BaseModel):
+    library_id: int
+    modules: list[ClassroomPlatformModuleItem] = Field(default_factory=list)
+    knowledge_points: list[ClassroomPlatformPointItem] = Field(default_factory=list)
+
+
+class ClassroomPlatformQuestionItem(BaseModel):
+    id: int
+    library_id: int
+    module_id: int | None = None
+    knowledge_point_id: int | None = None
+    question_type: PlatformQuestionType
+    question_text: str
+    options: dict[str, str] = Field(default_factory=dict)
+    image_urls: list[str] = Field(default_factory=list)
+    option_image_urls: dict[str, str] = Field(default_factory=dict)
+    score: float | None = None
+    updated_at: datetime | None = None
 
 
 class ClassroomQuizItem(BaseModel):
@@ -95,6 +144,7 @@ class ClassroomQuizItem(BaseModel):
     ended_at: datetime | None = None
     submitted_count: int = 0
     student_count: int = 0
+    question_source: str = "classroom"
 
 
 class ClassroomSubmissionItem(BaseModel):
@@ -102,9 +152,9 @@ class ClassroomSubmissionItem(BaseModel):
     user_id: int
     student_name: str = ""
     answers: dict = Field(default_factory=dict)
-    auto_score: int
-    manual_score: int
-    total_score: int
+    auto_score: float
+    manual_score: float
+    total_score: float
     status: str
     submitted_at: datetime
 
@@ -112,7 +162,7 @@ class ClassroomSubmissionItem(BaseModel):
 class ClassroomSubmissionReview(BaseModel):
     """批改：简答给分 / 填空改判（question_id → 分数），并放行"""
 
-    manual_scores: dict[str, int] = Field(default_factory=dict)
+    manual_scores: dict[str, Decimal] = Field(default_factory=dict)
     approve: bool = True
 
 
@@ -162,6 +212,7 @@ class ClassroomQuizBrief(BaseModel):
     status: str
     started_at: datetime
     ends_at: datetime
+    question_source: str = "classroom"
     submitted: bool = False
 
 
@@ -185,7 +236,9 @@ class ClassroomQuizPaper(BaseModel):
 
 
 class ClassroomQuizSubmit(BaseModel):
-    answers: dict[str, str] = Field(..., description="{question_id: 答案；short 为富文本 HTML}")
+    answers: dict[str, object] = Field(
+        ..., description="{question_id: 答案；随堂 short 为富文本 HTML，平台题型沿用其原生答案结构}"
+    )
     attachments: dict[str, list[int]] = Field(
         default_factory=dict, description="{question_id: [attachment_id]}"
     )
@@ -193,7 +246,7 @@ class ClassroomQuizSubmit(BaseModel):
 
 class ClassroomQuizResult(BaseModel):
     status: str
-    total_score: int | None = None
+    total_score: float | None = None
     submitted_at: datetime | None = None
 
 
@@ -202,14 +255,14 @@ class ClassroomSubmissionDetailQuestion(BaseModel):
     type: str
     stem: str
     options: list | None = None
-    score: int
+    score: float
 
 
 class ClassroomSubmissionDetail(BaseModel):
     """交卷详情回看：仅老师批改完成（approved）后回发作答内容与附件。"""
 
     status: str
-    total_score: int | None = None
+    total_score: float | None = None
     submitted_at: datetime | None = None
     approved_at: datetime | None = None
     questions: list[ClassroomSubmissionDetailQuestion] = Field(default_factory=list)

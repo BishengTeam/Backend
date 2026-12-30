@@ -3,6 +3,7 @@
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import func, select
 
@@ -13,10 +14,16 @@ from app.domain.classroom.src.index import (
     ClassroomQuestion,
     ClassroomQuiz,
     ClassroomQuizAttachment,
+    ClassroomQuizQuestion,
     ClassroomQuizSubmission,
     ClassroomVideo,
 )
 from app.domain.user.src.index import AdminUser, User, UserProfile
+from app.domain.community.src.rule.quiz import (
+    answer_score_ratio,
+    matching_rights_pool,
+    normalize_submitted_answer,
+)
 from app.services.recycle_bin import restore_row, soft_delete_row
 from app.port.exceptions import (
     BusinessException,
@@ -38,6 +45,11 @@ from app.services.classroom_attachment import (
     ClassroomAttachmentService,
     make_read_signer,
     resign_short_answer_html,
+)
+from app.services.classroom_platform_bank import (
+    ClassroomPlatformBankService,
+    platform_snapshot_fields,
+    signed_snapshot_images,
 )
 
 JOIN_CODE_TTL_MINUTES = 30
@@ -76,6 +88,115 @@ def _grade_answer(question: ClassroomQuestion, student_answer: str) -> int:
     if question.type == "blank":
         return question.score if _norm_answer(student_answer) == _norm_answer(question.answer) else 0
     return 0  # short 由老师批改
+
+
+def _score_decimal(value) -> Decimal:
+    return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _score_out(value) -> float:
+    return float(_score_decimal(value))
+
+
+def _json_score_number(value) -> int | float:
+    score = _score_decimal(value)
+    return int(score) if score == score.to_integral_value() else float(score)
+
+
+def _is_platform_quiz(quiz: ClassroomQuiz) -> bool:
+    return (quiz.question_source or "classroom") == "platform"
+
+
+async def _load_platform_quiz_questions(db, quiz: ClassroomQuiz) -> list[ClassroomQuizQuestion]:
+    return list(
+        (
+            await db.execute(
+                select(ClassroomQuizQuestion)
+                .where(ClassroomQuizQuestion.quiz_id == quiz.id)
+                .order_by(ClassroomQuizQuestion.position.asc())
+            )
+        ).scalars()
+    )
+
+
+def _platform_row_dict(row: ClassroomQuizQuestion) -> dict:
+    return {
+        "id": row.id,
+        "library_id": row.library_id,
+        "module_id": row.module_id,
+        "knowledge_point_id": row.knowledge_point_id,
+        "source_question_id": row.source_question_id,
+        "source_revision_id": row.source_revision_id,
+        "question_type": row.question_type,
+        "question_text": row.question_text,
+        "options": dict(row.options or {}),
+        "option_image_urls": dict(row.option_image_urls or {}),
+        "correct_answer": row.correct_answer,
+        "explanation": row.explanation or "",
+        "image_urls": list(row.image_urls or []),
+        "score": float(row.score),
+    }
+
+
+def _platform_admin_question(row: ClassroomQuizQuestion) -> dict:
+    snapshot = signed_snapshot_images(_platform_row_dict(row))
+    return {
+        "id": snapshot["id"],
+        "question_type": snapshot["question_type"],
+        "question_text": snapshot["question_text"],
+        "options": snapshot["options"],
+        "correct_answer": snapshot["correct_answer"],
+        "explanation": snapshot["explanation"],
+        "image_urls": snapshot["image_urls"],
+        "option_image_urls": snapshot["option_image_urls"],
+        "score": snapshot["score"],
+    }
+
+
+def _platform_student_question(row: ClassroomQuizQuestion, seed: str) -> dict:
+    snapshot = signed_snapshot_images(_platform_row_dict(row))
+    payload = {
+        "id": snapshot["id"],
+        "question_type": snapshot["question_type"],
+        "question_text": snapshot["question_text"],
+        "options": snapshot["options"],
+        "image_urls": snapshot["image_urls"],
+        "option_image_urls": snapshot["option_image_urls"],
+        "score": snapshot["score"],
+    }
+    if snapshot["question_type"] == "matching":
+        payload["matching_rights"] = matching_rights_pool(snapshot["correct_answer"], seed)
+    if snapshot["question_type"] == "fill_blank":
+        correct = snapshot["correct_answer"]
+        payload["blank_count"] = len(correct) if isinstance(correct, list) else 0
+    return payload
+
+
+def _platform_answer_ratio(row: ClassroomQuizQuestion, answer) -> Decimal:
+    """按平台题库既有规则归一化并判分；问答题返回 0，等待老师给分。"""
+    if row.question_type == "essay" or answer is None or answer == "":
+        return Decimal("0")
+    try:
+        ratio = answer_score_ratio(
+            row.question_type,
+            answer,
+            row.correct_answer,
+            options=row.options or {},
+        )
+    except ValueError as exc:
+        raise ValidationException("答案格式不正确，请重新作答") from exc
+    return Decimal(str(ratio or 0))
+
+
+def _canonical_platform_answer(row: ClassroomQuizQuestion, answer):
+    try:
+        return normalize_submitted_answer(
+            row.question_type,
+            answer,
+            options=row.options or {},
+        )
+    except ValueError as exc:
+        raise ValidationException("答案格式不正确，请重新作答") from exc
 
 
 class ClassroomAdminService:
@@ -469,6 +590,42 @@ class ClassroomAdminService:
             )).scalar()
             if existing:
                 raise BusinessException("已有进行中的测验，请先结束")
+            if data.question_source == "platform":
+                selected = await ClassroomPlatformBankService().load_selected_for_snapshot(
+                    db, data.question_ids
+                )
+                quiz = ClassroomQuiz(
+                    classroom_id=classroom_id,
+                    title=data.title,
+                    duration_minutes=data.duration_minutes,
+                    question_source="platform",
+                    question_ids=[],
+                    status="ongoing",
+                    started_at=_now(),
+                )
+                db.add(quiz)
+                await db.flush()
+                snapshots: list[ClassroomQuizQuestion] = []
+                for position, (question, revision) in enumerate(selected, start=1):
+                    fields = platform_snapshot_fields(question, revision)
+                    snapshot = ClassroomQuizQuestion(
+                        quiz_id=quiz.id,
+                        position=position,
+                        **fields,
+                    )
+                    db.add(snapshot)
+                    snapshots.append(snapshot)
+                await db.flush()
+                quiz.question_ids = [snapshot.id for snapshot in snapshots]
+                await db.commit()
+                await db.refresh(quiz)
+                return {
+                    "id": quiz.id,
+                    "title": quiz.title,
+                    "started_at": quiz.started_at,
+                    "question_source": "platform",
+                }
+
             questions = (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.classroom_id == classroom_id,
@@ -483,12 +640,18 @@ class ClassroomAdminService:
             quiz = ClassroomQuiz(
                 classroom_id=classroom_id, title=data.title,
                 duration_minutes=data.duration_minutes,
+                question_source="classroom",
                 question_ids=ordered, status="ongoing", started_at=_now(),
             )
             db.add(quiz)
             await db.commit()
             await db.refresh(quiz)
-            return {"id": quiz.id, "title": quiz.title, "started_at": quiz.started_at}
+            return {
+                "id": quiz.id,
+                "title": quiz.title,
+                "started_at": quiz.started_at,
+                "question_source": "classroom",
+            }
 
     async def end_quiz(self, classroom_id: int, quiz_id: int, teacher_admin_id: int | None) -> None:
         async with get_db_ctx() as db:
@@ -528,6 +691,7 @@ class ClassroomAdminService:
                 result.append({
                     "id": q.id, "title": q.title, "duration_minutes": q.duration_minutes,
                     "question_count": len(q.question_ids or []), "status": q.status,
+                    "question_source": q.question_source or "classroom",
                     "started_at": q.started_at, "ended_at": q.ended_at,
                     "submitted_count": int(submitted), "student_count": int(student_count),
                 })
@@ -568,12 +732,13 @@ class ClassroomAdminService:
             quiz = await db.get(ClassroomQuiz, quiz_id)
             if quiz is None or quiz.classroom_id != classroom_id:
                 raise NotFoundException("测验")
-            questions = (await db.execute(
+            platform = _is_platform_quiz(quiz)
+            snapshots = await _load_platform_quiz_questions(db, quiz) if platform else []
+            questions = [] if platform else (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.id.in_(quiz.question_ids or [])
                 )
             )).scalars().all()
-            qmap = {q.id: q for q in questions}
             subs = (await db.execute(
                 select(ClassroomQuizSubmission, ClassroomMember)
                 .join(ClassroomMember, ClassroomMember.user_id == ClassroomQuizSubmission.user_id)
@@ -614,17 +779,25 @@ class ClassroomAdminService:
                 return displayed
 
             return {
-                "questions": [
-                    {"id": q.id, "type": q.type, "stem": q.stem, "options": q.options,
-                     "answer": q.answer, "score": q.score, "analysis": q.analysis}
-                    for q in questions if q.id in (quiz.question_ids or [])
-                ],
+                "question_source": "platform" if platform else "classroom",
+                "questions": (
+                    [_platform_admin_question(row) for row in snapshots]
+                    if platform
+                    else [
+                        {"id": q.id, "type": q.type, "stem": q.stem, "options": q.options,
+                         "answer": q.answer, "score": q.score, "analysis": q.analysis}
+                        for q in questions if q.id in (quiz.question_ids or [])
+                    ]
+                ),
                 "submissions": [
                     {"id": s.id, "user_id": s.user_id, "student_name": m.real_name_snapshot,
-                     "answers": _display_answers(s), "auto_score": s.auto_score,
-                     "manual_score": s.manual_score, "total_score": s.total_score,
+                     "answers": _display_answers(s), "auto_score": _score_out(s.auto_score),
+                     "manual_score": _score_out(s.manual_score), "total_score": _score_out(s.total_score),
                      "status": s.status, "submitted_at": s.submitted_at,
-                     "manual_scores": s.manual_scores or {},
+                     "manual_scores": (
+                         {key: _score_out(value) for key, value in (s.manual_scores or {}).items()}
+                         if platform else (s.manual_scores or {})
+                     ),
                      "attachments": attachments_by_submission.get(s.id, [])}
                     for s, m in subs
                 ],
@@ -643,13 +816,57 @@ class ClassroomAdminService:
             sub = await db.get(ClassroomQuizSubmission, submission_id)
             if sub is None or sub.quiz_id != quiz_id:
                 raise NotFoundException("答卷")
+            if _is_platform_quiz(quiz):
+                snapshots = await _load_platform_quiz_questions(db, quiz)
+                qmap = {row.id: row for row in snapshots}
+                manual: dict[str, Decimal] = {
+                    str(key): _score_decimal(value)
+                    for key, value in (sub.manual_scores or {}).items()
+                }
+                for qid_str, score in data.manual_scores.items():
+                    try:
+                        qid = int(qid_str)
+                    except ValueError:
+                        raise ValidationException("题目 ID 无效")
+                    if qid not in qmap:
+                        raise ValidationException("题目不属于该测验")
+                    value = _score_decimal(score)
+                    if value < 0 or value > _score_decimal(qmap[qid].score):
+                        raise ValidationException("给分超出题目分值")
+                    manual[str(qid)] = value
+                sub.manual_scores = {
+                    key: _json_score_number(value) for key, value in manual.items()
+                }
+                total = Decimal("0")
+                for row in snapshots:
+                    key = str(row.id)
+                    if key in manual:
+                        total += manual[key]
+                    else:
+                        ratio = _platform_answer_ratio(
+                            row, (sub.answers or {}).get(key)
+                        )
+                        total += ratio * _score_decimal(row.score)
+                sub.manual_score = _score_decimal(
+                    sum(manual.values(), Decimal("0"))
+                )
+                sub.total_score = _score_decimal(total)
+                if data.approve:
+                    sub.status = "approved"
+                    sub.approved_at = _now()
+                await db.commit()
+                return
+
             questions = (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.id.in_(quiz.question_ids or [])
                 )
             )).scalars().all()
             qmap = {q.id: q for q in questions}
-            manual: dict[str, int] = dict(sub.manual_scores or {})
+            manual: dict[str, Decimal] = {
+                str(key): _score_decimal(value)
+                for key, value in (sub.manual_scores or {}).items()
+            }
             for qid_str, score in data.manual_scores.items():
                 try:
                     qid = int(qid_str)
@@ -657,20 +874,27 @@ class ClassroomAdminService:
                     raise ValidationException("题目 ID 无效")
                 if qid not in qmap:
                     raise ValidationException("题目不属于该测验")
-                if not 0 <= score <= qmap[qid].score:
+                value = _score_decimal(score)
+                if value < 0 or value > _score_decimal(qmap[qid].score):
                     raise ValidationException("给分超出题目分值")
-                manual[qid_str] = int(score)
-            sub.manual_scores = manual
+                manual[str(qid)] = value
+            sub.manual_scores = {
+                key: _json_score_number(value) for key, value in manual.items()
+            }
             # 总分 = 非覆盖题自动分 + 覆盖题手动分
-            total = 0
+            total = Decimal("0")
             for q in questions:
                 key = str(q.id)
                 if key in manual:
                     total += manual[key]
                 else:
-                    total += _grade_answer(q, (sub.answers or {}).get(key))
-            sub.manual_score = sum(manual.values())
-            sub.total_score = total
+                    total += Decimal(
+                        _grade_answer(q, (sub.answers or {}).get(key))
+                    )
+            sub.manual_score = _score_decimal(
+                sum(manual.values(), Decimal("0"))
+            )
+            sub.total_score = _score_decimal(total)
             if data.approve:
                 sub.status = "approved"
                 sub.approved_at = _now()

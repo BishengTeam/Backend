@@ -297,6 +297,8 @@ class ClassroomAttachmentService:
             raise BusinessException("测验已结束，无法上传附件")
         if quiz.started_at + timedelta(minutes=quiz.duration_minutes) <= _now():
             raise BusinessException("测验已结束，无法上传附件")
+        if (quiz.question_source or "classroom") == "platform":
+            raise ValidationException("平台题库测验不支持上传附件")
         submitted = (await db.execute(
             select(ClassroomQuizSubmission.id).where(
                 ClassroomQuizSubmission.quiz_id == quiz_id,
@@ -401,7 +403,9 @@ class ClassroomAttachmentService:
     @classmethod
     async def list_drafts(cls, user_id: int, quiz_id: int) -> list[dict]:
         async with get_db_ctx() as db:
-            await cls._member_quiz(db, user_id, quiz_id)
+            quiz = await cls._member_quiz(db, user_id, quiz_id)
+            if (quiz.question_source or "classroom") == "platform":
+                return []
             rows = (await db.execute(
                 select(ClassroomQuizAttachment).where(
                     ClassroomQuizAttachment.quiz_id == quiz_id,

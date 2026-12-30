@@ -6,6 +6,7 @@ from app.domain.classroom.src.model.classroom import (
     ClassroomQuestion,
     ClassroomQuizAttachment,
     ClassroomQuiz,
+    ClassroomQuizQuestion,
     ClassroomQuizSubmission,
     ClassroomVideo,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "ClassroomQuestion",
     "ClassroomQuizAttachment",
     "ClassroomQuiz",
+    "ClassroomQuizQuestion",
     "ClassroomQuizSubmission",
     "ClassroomVideo",
 ]

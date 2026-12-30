@@ -1,6 +1,7 @@
 """课堂用户端服务：学生加入、查看、限时作答。"""
 
 from datetime import timedelta
+from decimal import Decimal
 
 from sqlalchemy import case, select
 
@@ -21,7 +22,16 @@ from app.port.exceptions import (
     NotFoundException,
     ValidationException,
 )
-from app.services.classroom_admin import _grade_answer, _now
+from app.services.classroom_admin import (
+    _canonical_platform_answer,
+    _grade_answer,
+    _is_platform_quiz,
+    _load_platform_quiz_questions,
+    _now,
+    _platform_answer_ratio,
+    _platform_student_question,
+    _score_decimal,
+)
 from app.services.classroom_attachment import (
     SHORT_ANSWER_HTML_MAX_BYTES,
     ClassroomAttachmentService,
@@ -142,6 +152,7 @@ class ClassroomService:
                 quiz_items.append({
                     "id": q.id, "title": q.title, "duration_minutes": q.duration_minutes,
                     "status": q.status, "started_at": q.started_at, "ends_at": ends_at,
+                    "question_source": q.question_source or "classroom",
                     "submitted": submitted,
                     "submission_status": submission_status,
                 })
@@ -187,6 +198,19 @@ class ClassroomService:
                 raise BusinessException("已提交过答卷")
             if quiz.status == "ended" or ends_at <= _now():
                 raise BusinessException("测验已结束")
+            if _is_platform_quiz(quiz):
+                snapshots = await _load_platform_quiz_questions(db, quiz)
+                return {
+                    "id": quiz.id,
+                    "title": quiz.title,
+                    "duration_minutes": quiz.duration_minutes,
+                    "ends_at": ends_at,
+                    "question_source": "platform",
+                    "questions": [
+                        _platform_student_question(row, f"{quiz.id}:{row.id}:{row.position}")
+                        for row in snapshots
+                    ],
+                }
             questions = (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.id.in_(quiz.question_ids or [])
@@ -197,6 +221,7 @@ class ClassroomService:
             return {
                 "id": quiz.id, "title": quiz.title,
                 "duration_minutes": quiz.duration_minutes, "ends_at": ends_at,
+                "question_source": "classroom",
                 "questions": [
                     {"id": q.id, "type": q.type, "stem": q.stem,
                      "options": q.options, "score": q.score}
@@ -224,6 +249,33 @@ class ClassroomService:
             )).scalar_one_or_none()
             if existing is not None:
                 raise BusinessException("已提交过答卷")
+            if _is_platform_quiz(quiz):
+                snapshots = await _load_platform_quiz_questions(db, quiz)
+                processed: dict[str, object] = {}
+                auto = Decimal("0")
+                for row in snapshots:
+                    key = str(row.id)
+                    raw = answers.get(key)
+                    if raw is None or raw == "" or raw == []:
+                        continue
+                    canonical = _canonical_platform_answer(row, raw)
+                    processed[key] = canonical
+                    auto += _platform_answer_ratio(row, canonical) * _score_decimal(
+                        row.score
+                    )
+                submission = ClassroomQuizSubmission(
+                    quiz_id=quiz_id,
+                    user_id=user_id,
+                    answers=processed,
+                    auto_score=_score_decimal(auto),
+                    total_score=_score_decimal(auto),
+                    status="pending_review",
+                    submitted_at=_now(),
+                )
+                db.add(submission)
+                await db.commit()
+                return
+
             questions = (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.id.in_(quiz.question_ids or [])
@@ -298,7 +350,9 @@ class ClassroomService:
                 return {"status": "not_submitted", "total_score": None, "submitted_at": None}
             return {
                 "status": sub.status,
-                "total_score": sub.total_score if sub.status == "approved" else None,
+                "total_score": (
+                    float(sub.total_score) if sub.status == "approved" else None
+                ),
                 "submitted_at": sub.submitted_at,
             }
 
@@ -316,6 +370,23 @@ class ClassroomService:
                 raise NotFoundException("答卷")
             if sub.status != "approved":
                 return {"status": sub.status}
+            if _is_platform_quiz(quiz):
+                snapshots = await _load_platform_quiz_questions(db, quiz)
+                return {
+                    "status": sub.status,
+                    "question_source": "platform",
+                    "total_score": float(sub.total_score),
+                    "submitted_at": sub.submitted_at,
+                    "approved_at": sub.approved_at,
+                    "questions": [
+                        _platform_student_question(
+                            row, f"{quiz.id}:{row.id}:{row.position}"
+                        )
+                        for row in snapshots
+                    ],
+                    "answers": sub.answers or {},
+                    "attachments": [],
+                }
             questions = (await db.execute(
                 select(ClassroomQuestion).where(
                     ClassroomQuestion.id.in_(quiz.question_ids or [])
@@ -343,7 +414,8 @@ class ClassroomService:
                     answers[key] = value
             return {
                 "status": sub.status,
-                "total_score": sub.total_score,
+                "question_source": "classroom",
+                "total_score": float(sub.total_score),
                 "submitted_at": sub.submitted_at,
                 "approved_at": sub.approved_at,
                 "questions": [

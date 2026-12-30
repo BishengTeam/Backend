@@ -15,6 +15,7 @@ from app.api.admin.coupons import router as coupons_router
 from app.api.admin.deployment_acceptance import router as deployment_acceptance_router
 from app.api.admin.jobs import router as jobs_router
 from app.api.admin.courses import router as courses_router
+from app.api.admin.classroom_bank import router as classroom_bank_router
 from app.api.admin.classrooms import router as classrooms_router
 from app.api.admin.course_uploads import router as course_uploads_router
 from app.api.admin.documents import router as documents_router
@@ -64,6 +65,7 @@ router.include_router(points_mall_router)
 router.include_router(nisp_router)
 router.include_router(reviews_router)
 router.include_router(courses_router)
+router.include_router(classroom_bank_router)
 router.include_router(classrooms_router)
 router.include_router(course_uploads_router)
 router.include_router(documents_router)
